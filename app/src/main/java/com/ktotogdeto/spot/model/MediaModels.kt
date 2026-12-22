@@ -3,150 +3,173 @@ package com.ktotogdeto.spot.model
 import java.util.Locale
 
 /**
- * Минималистичная модель данных плейлиста
+ * Режим повтора воспроизведения
+ */
+enum class RepeatMode {
+    OFF,
+    ALL,
+    ONE,
+}
+
+/**
+ * Профиль авторизованного пользователя Google
+ */
+data class AppUser(
+    val id: String,
+    val displayName: String,
+    val email: String? = null,
+    val avatarUrl: String? = null,
+)
+
+const val FAVORITES_PLAYLIST_ID = "__spot_favorites__"
+
+/**
+ * Синхронизированный плейлист пользователя в облаке Firestore
  */
 data class Playlist(
     val id: String,
     val title: String,
     val trackCount: Int,
+    val imageUrl: String? = null,
 )
 
+val Playlist.isFavoritesPlaylist: Boolean
+    get() = id == FAVORITES_PLAYLIST_ID
+
 /**
- * Модель данных музыкального трека
+ * Метаданные трека внутри плейлиста (без загрузки аудиофайлов)
  */
 data class Track(
     val id: String,
+    val playlistId: String = "",
     val title: String,
     val artist: String,
-    val durationMs: Long = 210_000L,
-    val currentPositionMs: Long = 45_000L,
-    val isPlaying: Boolean = false,
-    val isFavorite: Boolean = false,
+    val albumName: String? = null,
+    val durationMs: Long = 0L,
+    val imageUrl: String? = null,
+    val externalUrl: String? = null,
+    val sourceTrackId: String? = null,
+    val favorite: Boolean = false,
 ) {
-    val progress: Float
-        get() = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f
-
     val formattedDuration: String
         get() {
-            val totalSeconds = durationMs / 1000
-            val minutes = totalSeconds / 60
-            val seconds = totalSeconds % 60
+            val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
+            val minutes = totalSeconds / 60L
+            val seconds = totalSeconds % 60L
+            return String.format(Locale.US, "%d:%02d", minutes, seconds)
+        }
+
+    fun favoriteDedupKey(): String =
+        sourceTrackId?.takeIf { it.isNotBlank() }
+            ?: "${title.trim().lowercase()}|${artist.trim().lowercase()}"
+}
+
+/**
+ * Результат поиска трека в публичном каталоге iTunes Search API (только метаданные)
+ */
+data class CatalogTrackSearchResult(
+    val sourceTrackId: String,
+    val title: String,
+    val artist: String,
+    val albumName: String? = null,
+    val artworkUrl: String? = null,
+    val durationMs: Long = 0L,
+    val externalUrl: String? = null,
+) {
+    val formattedDuration: String
+        get() {
+            val totalSeconds = (durationMs / 1000L).coerceAtLeast(0L)
+            val minutes = totalSeconds / 60L
+            val seconds = totalSeconds % 60L
             return String.format(Locale.US, "%d:%02d", minutes, seconds)
         }
 }
 
 /**
- * Единое состояние музыкального плеера
+ * Единое состояние плеера (прогресс-бегунок, переключение треков, повтор, перемешивание)
  */
 data class GlobalPlayerState(
-    val currentTrack: Track? = sampleTracksFavorites.firstOrNull(),
-    val isPlaying: Boolean = true,
-    val currentPlaylist: Playlist? = samplePlaylists.firstOrNull(),
-    val playlist: List<Track> = sampleTracksFavorites,
-)
-
-/**
- * Минималистичные тестовые данные плейлистов с динамическим расчетом реального количества треков
- */
-val samplePlaylists: List<Playlist>
-    get() = listOf(
-        Playlist("1", "Любимые треки", getTracksForPlaylist("1").size),
-        Playlist("2", "Discover Weekly", getTracksForPlaylist("2").size),
-        Playlist("3", "Top Gaming Hits", getTracksForPlaylist("3").size),
-        Playlist("4", "Deep Focus & Code", getTracksForPlaylist("4").size),
-        Playlist("5", "Synthwave & Retrowave", getTracksForPlaylist("5").size),
-        Playlist("6", "Acoustic Chill Vibes", getTracksForPlaylist("6").size),
-    )
-
-fun getTracksForPlaylist(playlistId: String): List<Track> {
-    return when (playlistId) {
-        "1" -> sampleTracksFavorites
-        "2" -> sampleTracksDiscover
-        "3" -> sampleTracksGaming
-        "4" -> sampleTracksFocus
-        "5" -> sampleTracksSynthwave
-        "6" -> sampleTracksAcoustic
-        else -> sampleTracksFavorites
-    }
+    val currentTrack: Track? = null,
+    val currentPositionMs: Long = 0L,
+    val isPlaying: Boolean = false,
+    val isShuffle: Boolean = false,
+    val repeatMode: RepeatMode = RepeatMode.ALL,
+    val currentPlaylist: Playlist? = null,
+    val playlist: List<Track> = emptyList(),
+) {
+    val currentProgress: Float
+        get() {
+            val duration = currentTrack?.durationMs ?: 0L
+            return if (duration > 0L) {
+                (currentPositionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        }
 }
 
-val samplePlaylistTracks: List<Track>
-    get() = sampleTracksFavorites
+/**
+ * Унифицированное состояние загрузки асинхронных потоков UI
+ */
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
 
-val sampleTracksFavorites = listOf(
-    Track("t1_1", "Blinding Lights", "The Weeknd", 200_000L, 85_000L, isPlaying = true, isFavorite = true),
-    Track("t1_2", "Starboy", "The Weeknd, Daft Punk", 230_000L, isFavorite = true),
-    Track("t1_3", "As It Was", "Harry Styles", 167_000L, isFavorite = true),
-    Track("t1_4", "Midnight City", "M83", 243_000L, isFavorite = true),
-    Track("t1_5", "Save Your Tears", "The Weeknd", 215_000L, isFavorite = true),
-    Track("t1_6", "Get Lucky", "Daft Punk, Pharrell Williams", 248_000L, isFavorite = true),
-    Track("t1_7", "Stay", "The Kid LAROI, Justin Bieber", 141_000L),
-    Track("t1_8", "Resonance", "HOME", 212_000L),
-    Track("t1_9", "Levitating", "Dua Lipa", 203_000L),
-    Track("t1_10", "Nightcall", "Kavinsky", 259_000L),
-    Track("t1_11", "Sweater Weather", "The Neighbourhood", 240_000L),
-    Track("t1_12", "Instant Crush", "Daft Punk, Julian Casablancas", 337_000L),
+/**
+ * Поиск треков того же артиста среди загруженных треков плейлистов
+ */
+fun findTracksByArtist(
+    artistQuery: String,
+    loadedTracksByPlaylist: Map<String, List<Track>>,
+    fallbackTracks: List<Track>,
+): List<Track> {
+    val primaryArtist = artistQuery.substringBefore(",").trim()
+    val pool = loadedTracksByPlaylist.values.flatten() + fallbackTracks
+    return pool
+        .filter { track ->
+            track.artist.contains(primaryArtist, ignoreCase = true) ||
+                track.artist.equals(artistQuery, ignoreCase = true)
+        }
+        .distinctBy { it.id }
+}
+
+/**
+ * Данные исключительно для @Preview в Android Studio
+ */
+val previewSampleTracks = listOf(
+    Track(
+        id = "p1",
+        playlistId = "1",
+        title = "Blinding Lights",
+        artist = "The Weeknd",
+        albumName = "After Hours",
+        durationMs = 200_000L,
+        favorite = true,
+    ),
+    Track(
+        id = "p2",
+        playlistId = "1",
+        title = "Starboy",
+        artist = "The Weeknd, Daft Punk",
+        albumName = "Starboy",
+        durationMs = 230_000L,
+        favorite = true,
+    ),
+    Track(
+        id = "p3",
+        playlistId = "1",
+        title = "Midnight City",
+        artist = "M83",
+        albumName = "Hurry Up, We're Dreaming",
+        durationMs = 243_000L,
+    ),
 )
 
-val sampleTracksDiscover = listOf(
-    Track("t2_1", "Sunset Lover", "Petit Biscuit", 237_000L),
-    Track("t2_2", "Rushing Back", "Flume, Vera Blue", 231_000L),
-    Track("t2_3", "Electric Feel", "MGMT", 229_000L),
-    Track("t2_4", "Hyperreal", "Flume, Kučka", 253_000L),
-    Track("t2_5", "Genesis", "Justice", 234_000L),
-    Track("t2_6", "On Melancholy Hill", "Gorillaz", 233_000L),
-    Track("t2_7", "Redbone", "Childish Gambino", 326_000L),
-    Track("t2_8", "The Less I Know The Better", "Tame Impala", 216_000L),
-)
-
-val sampleTracksGaming = listOf(
-    Track("t3_1", "Legends Never Die", "Against The Current", 235_000L),
-    Track("t3_2", "Warriors", "Imagine Dragons", 170_000L),
-    Track("t3_3", "POP/STARS", "K/DA", 191_000L),
-    Track("t3_4", "BFG 10000", "Mick Gordon", 298_000L),
-    Track("t3_5", "Megalovania", "Toby Fox", 156_000L),
-    Track("t3_6", "Devil Trigger", "Casey Edwards", 405_000L),
-    Track("t3_7", "Rules of Nature", "Jamie Christopherson", 150_000L),
-    Track("t3_8", "Silver For Monsters", "Marcin Przybyłowicz", 139_000L),
-    Track("t3_9", "The Only Thing They Fear Is You", "Mick Gordon", 414_000L),
-    Track("t3_10", "Snake Eater", "Cynthia Harrell", 294_000L),
-    Track("t3_11", "Unshaken", "D'Angelo", 233_000L),
-    Track("t3_12", "Rivers in the Desert", "Shoji Meguro", 315_000L),
-    Track("t3_13", "Bury the Light", "Casey Edwards", 582_000L),
-    Track("t3_14", "Weight of the World", "Keiichi Okabe", 345_000L),
-    Track("t3_15", "Cyberpunk 2077 Main Theme", "P.T. Adamczyk", 243_000L),
-)
-
-val sampleTracksFocus = listOf(
-    Track("t4_1", "Weightless", "Marconi Union", 480_000L),
-    Track("t4_2", "Resonance", "HOME", 212_000L),
-    Track("t4_3", "A Walk", "Tycho", 316_000L),
-    Track("t4_4", "Avril 14th", "Aphex Twin", 125_000L),
-    Track("t4_5", "An Ending (Ascent)", "Brian Eno", 264_000L),
-    Track("t4_6", "Time", "Hans Zimmer", 275_000L),
-    Track("t4_7", "Day One", "Hans Zimmer", 200_000L),
-    Track("t4_8", "Intro", "The xx", 127_000L),
-    Track("t4_9", "Energy Flow", "Ryuichi Sakamoto", 272_000L),
-    Track("t4_10", "Experience", "Ludovico Einaudi", 315_000L),
-)
-
-val sampleTracksSynthwave = listOf(
-    Track("t5_1", "Nightcall", "Kavinsky", 259_000L),
-    Track("t5_2", "Technical Damage", "Le Matos", 215_000L),
-    Track("t5_3", "Tech Noir", "GUNSHIP", 297_000L),
-    Track("t5_4", "Days of Thunder", "The Midnight", 320_000L),
-    Track("t5_5", "Turbo Killer", "Carpenter Brut", 208_000L),
-    Track("t5_6", "Endless Summer", "The Midnight", 405_000L),
-)
-
-val sampleTracksAcoustic = listOf(
-    Track("t6_1", "Banana Pancakes", "Jack Johnson", 192_000L),
-    Track("t6_2", "Fast Car", "Tracy Chapman", 296_000L),
-    Track("t6_3", "Skinny Love", "Bon Iver", 239_000L),
-    Track("t6_4", "I'm Yours", "Jason Mraz", 242_000L),
-    Track("t6_5", "Ophelia", "The Lumineers", 160_000L),
-    Track("t6_6", "Riptide", "Vance Joy", 204_000L),
-    Track("t6_7", "Holocene", "Bon Iver", 337_000L),
-    Track("t6_8", "Sunflower", "Rex Orange County", 152_000L),
-    Track("t6_9", "Flightless Bird", "Iron & Wine", 242_000L),
+val previewSamplePlaylists = listOf(
+    Playlist("1", "Любимые треки", 12),
+    Playlist("2", "Ночной драйв", 30),
+    Playlist("3", "Для фокуса", 24),
+    Playlist("4", "Тренировка", 18),
 )

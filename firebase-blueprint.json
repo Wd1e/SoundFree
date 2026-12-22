@@ -1,0 +1,110 @@
+{
+  "entities": {
+    "Playlist": {
+      "title": "Playlist",
+      "description": "A user-owned playlist synchronized across devices via Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the playlist owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the playlist (1-100 characters)."
+        },
+        "coverUrl": {
+          "type": "string",
+          "description": "Optional cover artwork URL for the playlist (max 500 characters)."
+        },
+        "trackCount": {
+          "type": "integer",
+          "description": "Number of tracks stored in the playlist (0-5000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the playlist was created (clients submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the playlist was last updated (clients submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "title", "trackCount", "createdAt", "updatedAt"]
+    },
+    "PlaylistTrack": {
+      "title": "PlaylistTrack",
+      "description": "Metadata-only track entry inside a user's playlist (title, artist, album, cover URL, duration; no audio download).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID of the track owner."
+        },
+        "playlistId": {
+          "type": "string",
+          "description": "Parent playlist document ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Track title (1-200 characters)."
+        },
+        "artist": {
+          "type": "string",
+          "description": "Track artist name (1-200 characters)."
+        },
+        "albumName": {
+          "type": "string",
+          "description": "Optional album or collection name (max 200 characters)."
+        },
+        "artworkUrl": {
+          "type": "string",
+          "description": "Optional track cover artwork URL (max 500 characters)."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Track duration in milliseconds (0-86400000)."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the track is marked as favorite by the user."
+        },
+        "externalUrl": {
+          "type": "string",
+          "description": "Optional public catalog reference URL (max 500 characters)."
+        },
+        "sourceTrackId": {
+          "type": "string",
+          "description": "Optional public catalog track identifier (max 64 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the track was added (clients submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the track was last updated (clients submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "playlistId", "title", "artist", "durationMs", "favorite", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": {
+        "$ref": "#/entities/Playlist"
+      },
+      "description": "User-scoped playlists synced across all devices signed in with the same Google account."
+    },
+    "/users/{userId}/playlists/{playlistId}/tracks/{trackId}": {
+      "schema": {
+        "$ref": "#/entities/PlaylistTrack"
+      },
+      "description": "Metadata-only track items belonging to a specific user playlist."
+    }
+  }
+}
