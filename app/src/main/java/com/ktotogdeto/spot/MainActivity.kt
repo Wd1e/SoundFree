@@ -1,10 +1,15 @@
 package com.ktotogdeto.spot
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -16,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -129,6 +135,22 @@ fun AuthenticatedSpotApp(user: AppUser) {
         }
     }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) {}
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
     val livePlaylists = (playlistsState as? UiState.Success)?.data.orEmpty()
 
     Crossfade(targetState = destination, label = "AppScreenTransition") { current ->
@@ -136,6 +158,7 @@ fun AuthenticatedSpotApp(user: AppUser) {
             is AuthenticatedDestination.Home -> {
                 if (activeTab == HomeTab.SEARCH) {
                     BackHandler {
+                        viewModel.resetSearch()
                         activeTab = HomeTab.LIBRARY
                     }
                 }
@@ -149,7 +172,12 @@ fun AuthenticatedSpotApp(user: AppUser) {
                     searchState = searchState,
                     sourceTrackIdsByPlaylist = sourceTrackIdsByPlaylist,
                     snackbarHostState = snackbarHostState,
-                    onTabSelected = { activeTab = it },
+                    onTabSelected = { newTab ->
+                        if (newTab != activeTab) {
+                            viewModel.resetSearch()
+                            activeTab = newTab
+                        }
+                    },
                     onPlaylistClick = { playlist ->
                         viewModel.selectPlaylist(playlist.id)
                         destination = AuthenticatedDestination.PlaylistDetail(playlist)
@@ -176,6 +204,7 @@ fun AuthenticatedSpotApp(user: AppUser) {
                         destination = AuthenticatedDestination.TrackPlayer
                     },
                     onLogoutClick = {
+                        viewModel.stopPlayback()
                         signOutFromGoogle(
                             credentialManager = credentialManager,
                             scope = scope,
@@ -222,6 +251,7 @@ fun AuthenticatedSpotApp(user: AppUser) {
                     },
                     onAddTracksClick = {
                         viewModel.selectPlaylist(null)
+                        viewModel.resetSearch()
                         activeTab = HomeTab.SEARCH
                         destination = AuthenticatedDestination.Home
                     },
@@ -266,6 +296,7 @@ fun AuthenticatedSpotApp(user: AppUser) {
                     onSkipPrevious = { viewModel.skipPrevious() },
                     onSkipNext = { viewModel.skipNext() },
                     onSeek = { progress -> viewModel.seekTo(progress) },
+                    onVolumeChange = { volume -> viewModel.setVolume(volume) },
                     onFavoriteToggle = { track ->
                         val playlistId = track.playlistId.ifBlank { playerState.currentPlaylist?.id.orEmpty() }
                         if (playlistId.isNotBlank()) {

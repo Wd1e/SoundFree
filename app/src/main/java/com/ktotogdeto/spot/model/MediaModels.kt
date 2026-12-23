@@ -31,7 +31,14 @@ data class Playlist(
     val title: String,
     val trackCount: Int,
     val imageUrl: String? = null,
-)
+    val coverUrls: List<String> = emptyList(),
+) {
+    val effectiveCoverUrls: List<String>
+        get() = coverUrls
+            .ifEmpty { listOfNotNull(imageUrl?.takeIf { it.isNotBlank() }) }
+            .distinct()
+            .take(4)
+}
 
 val Playlist.isFavoritesPlaylist: Boolean
     get() = id == FAVORITES_PLAYLIST_ID
@@ -98,6 +105,7 @@ data class GlobalPlayerState(
     val isPlaying: Boolean = false,
     val isShuffle: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.ALL,
+    val volume: Float = 1f,
     val currentPlaylist: Playlist? = null,
     val playlist: List<Track> = emptyList(),
 ) {

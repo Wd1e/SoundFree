@@ -48,7 +48,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -154,14 +155,17 @@ fun HomeScreen(
             },
             floatingActionButton = {
                 if (activeTab == HomeTab.LIBRARY) {
-                    ExtendedFloatingActionButton(
+                    FloatingActionButton(
                         onClick = { isCreatePlaylistDialogVisible = true },
-                        icon = { Icon(imageVector = Icons.Default.Add, contentDescription = null) },
-                        text = { Text(text = stringResource(R.string.home_create_playlist)) },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.testTag("create_playlist_fab"),
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = stringResource(R.string.home_create_playlist),
+                        )
+                    }
                 }
             },
             bottomBar = {
@@ -717,52 +721,14 @@ fun MinimalPlaylistCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Column {
-            val isFavorites = playlist.isFavoritesPlaylist
-            Box(
+            PlaylistCoverArt(
+                playlist = playlist,
+                iconSize = 44.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .then(
-                        if (isFavorites) {
-                            Modifier.background(
-                                Brush.linearGradient(
-                                    colors = listOf(
-                                        MaterialTheme.colorScheme.primary,
-                                        MaterialTheme.colorScheme.tertiary,
-                                    ),
-                                ),
-                            )
-                        } else {
-                            Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
-                        },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (isFavorites) {
-                    Icon(
-                        imageVector = Icons.Default.Favorite,
-                        contentDescription = playlist.title,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(52.dp),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(44.dp),
-                    )
-                    if (!playlist.imageUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = playlist.imageUrl,
-                            contentDescription = playlist.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-            }
+                    .clip(RoundedCornerShape(12.dp)),
+            )
 
             Column(
                 modifier = Modifier
@@ -792,6 +758,183 @@ fun MinimalPlaylistCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun PlaylistCoverArt(
+    playlist: Playlist,
+    iconSize: Dp,
+    modifier: Modifier = Modifier,
+) {
+    val isFavorites = playlist.isFavoritesPlaylist
+    val covers = playlist.effectiveCoverUrls
+
+    Box(
+        modifier = modifier.then(
+            if (isFavorites) {
+                Modifier.background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.tertiary,
+                        ),
+                    ),
+                )
+            } else {
+                Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
+            },
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            isFavorites -> {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = playlist.title,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(iconSize * 1.15f),
+                )
+            }
+
+            covers.isEmpty() -> {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+
+            covers.size == 1 -> {
+                PlaylistCoverTile(
+                    imageUrl = covers[0],
+                    contentDescription = playlist.title,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
+            covers.size == 2 -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    PlaylistCoverTile(
+                        imageUrl = covers[0],
+                        contentDescription = playlist.title,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                    PlaylistCoverTile(
+                        imageUrl = covers[1],
+                        contentDescription = playlist.title,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
+            }
+
+            covers.size == 3 -> {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    PlaylistCoverTile(
+                        imageUrl = covers[0],
+                        contentDescription = playlist.title,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    ) {
+                        PlaylistCoverTile(
+                            imageUrl = covers[1],
+                            contentDescription = playlist.title,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                        PlaylistCoverTile(
+                            imageUrl = covers[2],
+                            contentDescription = playlist.title,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        PlaylistCoverTile(
+                            imageUrl = covers[0],
+                            contentDescription = playlist.title,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                        PlaylistCoverTile(
+                            imageUrl = covers[1],
+                            contentDescription = playlist.title,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    ) {
+                        PlaylistCoverTile(
+                            imageUrl = covers[2],
+                            contentDescription = playlist.title,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                        PlaylistCoverTile(
+                            imageUrl = covers[3],
+                            contentDescription = playlist.title,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistCoverTile(
+    imageUrl: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Default.MusicNote,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+            modifier = Modifier.size(20.dp),
+        )
+        AsyncImage(
+            model = imageUrl,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 

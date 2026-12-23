@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-soundfre-8f124bd6-dc42-4f20-bd7b-777620018147",
+      "database": "ai-studio-android-soundfre-08a8a445-8a9f-49b3-a7f3-4653da295cdc",
       "rules": "firestore.rules"
     }
   ],

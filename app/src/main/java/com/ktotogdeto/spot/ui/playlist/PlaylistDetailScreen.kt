@@ -36,7 +36,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +75,7 @@ import com.ktotogdeto.spot.model.UiState
 import com.ktotogdeto.spot.model.isFavoritesPlaylist
 import com.ktotogdeto.spot.model.previewSampleTracks
 import com.ktotogdeto.spot.ui.home.MinimalMiniPlayerBar
+import com.ktotogdeto.spot.ui.home.PlaylistCoverArt
 import com.ktotogdeto.spot.ui.theme.SpotTheme
 import java.util.Locale
 
@@ -130,14 +131,17 @@ fun PlaylistDetailScreen(
         },
         floatingActionButton = {
             if (!isFavorites) {
-                ExtendedFloatingActionButton(
+                FloatingActionButton(
                     onClick = onAddTracksClick,
-                    icon = { Icon(imageVector = Icons.Default.Add, contentDescription = null) },
-                    text = { Text(text = stringResource(R.string.playlist_add_tracks)) },
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.testTag("playlist_add_tracks_fab"),
-                )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = stringResource(R.string.playlist_add_tracks),
+                    )
+                }
             }
         },
         bottomBar = {
@@ -470,51 +474,28 @@ fun PlaylistInfoSection(
             .padding(top = 4.dp, bottom = 12.dp, start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val isFavorites = playlist.isFavoritesPlaylist
-        Box(
-            modifier = Modifier
-                .size(72.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .then(
-                    if (isFavorites) {
-                        Modifier.background(
-                            Brush.linearGradient(
-                                colors = listOf(
-                                    MaterialTheme.colorScheme.primary,
-                                    MaterialTheme.colorScheme.tertiary,
-                                ),
-                            ),
-                        )
-                    } else {
-                        Modifier.background(MaterialTheme.colorScheme.surfaceVariant)
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (isFavorites) {
-                Icon(
-                    imageVector = Icons.Default.Favorite,
-                    contentDescription = playlist.title,
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(34.dp),
-                )
+        val effectivePlaylist = remember(playlist, tracks) {
+            if (playlist.isFavoritesPlaylist || tracks.isEmpty()) {
+                playlist
             } else {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.size(36.dp),
+                val trackCovers = tracks
+                    .mapNotNull { it.imageUrl?.trim()?.takeIf { url -> url.isNotEmpty() } }
+                    .distinct()
+                    .take(4)
+                playlist.copy(
+                    imageUrl = trackCovers.firstOrNull() ?: playlist.imageUrl,
+                    coverUrls = trackCovers,
                 )
-                if (!playlist.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = playlist.imageUrl,
-                        contentDescription = playlist.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
             }
         }
+
+        PlaylistCoverArt(
+            playlist = effectivePlaylist,
+            iconSize = 36.dp,
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(14.dp)),
+        )
 
         Spacer(modifier = Modifier.width(16.dp))
 

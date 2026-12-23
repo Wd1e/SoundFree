@@ -93,6 +93,10 @@
     <string name="share_track_with_url">%1$s — %2$s (%3$s)\n%4$s</string>
     <string name="share_track_chooser">Поделиться информацией о треке</string>
     <string name="artist_tracks_title">Треки: %1$s</string>
+    <string name="track_volume_label">Громкость</string>
+    <string name="track_volume_mute">Выключить звук</string>
+    <string name="track_volume_unmute">Включить звук</string>
+    <string name="playback_notification_channel_name">Воспроизведение музыки</string>
 
     <plurals name="track_count">
         <item quantity="one">%d трек</item>

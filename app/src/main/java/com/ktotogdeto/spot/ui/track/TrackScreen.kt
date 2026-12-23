@@ -27,6 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,11 +85,13 @@ import com.ktotogdeto.spot.model.isFavoritesPlaylist
 import com.ktotogdeto.spot.model.previewSampleTracks
 import com.ktotogdeto.spot.ui.theme.SpotTheme
 import java.util.Locale
+import kotlin.math.roundToInt
 
 data class TrackUiState(
     val track: Track = previewSampleTracks.first(),
     val playlistTitle: String = "Любимые треки",
     val progress: Float = 0f,
+    val volume: Float = 1f,
     val isPlaying: Boolean = false,
     val isFavorite: Boolean = false,
     val isShuffle: Boolean = false,
@@ -109,6 +115,7 @@ fun TrackScreen(
     onSkipPrevious: () -> Unit = {},
     onSkipNext: () -> Unit = {},
     onSeek: (Float) -> Unit = {},
+    onVolumeChange: (Float) -> Unit = {},
     onFavoriteToggle: (Track) -> Unit = {},
     onRemoveFromPlaylist: (Track) -> Unit = {},
     onShuffleToggle: () -> Unit = {},
@@ -132,6 +139,7 @@ fun TrackScreen(
         track = currentTrack,
         playlistTitle = playlistTitle,
         progress = playerState.currentProgress,
+        volume = playerState.volume,
         isPlaying = playerState.isPlaying,
         isFavorite = currentTrack.favorite,
         isShuffle = playerState.isShuffle,
@@ -167,6 +175,7 @@ fun TrackScreen(
         onSkipPreviousClick = onSkipPrevious,
         onSkipNextClick = onSkipNext,
         onSeek = onSeek,
+        onVolumeChange = onVolumeChange,
         onFavoriteToggle = { onFavoriteToggle(currentTrack) },
         onShuffleToggle = onShuffleToggle,
         onRepeatToggle = onRepeatToggle,
@@ -215,6 +224,7 @@ fun TrackContent(
     onSkipPreviousClick: () -> Unit,
     onSkipNextClick: () -> Unit,
     onSeek: (Float) -> Unit,
+    onVolumeChange: (Float) -> Unit = {},
     onFavoriteToggle: () -> Unit,
     onShuffleToggle: () -> Unit,
     onRepeatToggle: () -> Unit,
@@ -368,6 +378,8 @@ fun TrackContent(
         TrackOptionsMenuSheet(
             track = uiState.track,
             isFavorite = uiState.isFavorite,
+            volume = uiState.volume,
+            onVolumeChange = onVolumeChange,
             onDismiss = onDismissMenu,
             onFavoriteToggle = {
                 onFavoriteToggle()
@@ -680,8 +692,10 @@ fun TrackPlaybackControls(
 fun TrackOptionsMenuSheet(
     track: Track,
     isFavorite: Boolean,
+    volume: Float = 1f,
     showRemoveFromPlaylist: Boolean = true,
     modifier: Modifier = Modifier,
+    onVolumeChange: (Float) -> Unit = {},
     onDismiss: () -> Unit = {},
     onFavoriteToggle: () -> Unit = {},
     onNavigateToPlaylist: () -> Unit = {},
@@ -690,6 +704,10 @@ fun TrackOptionsMenuSheet(
     onRemoveFromPlaylist: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var lastNonZeroVolume by remember { mutableStateOf(volume.takeIf { it > 0.01f } ?: 0.7f) }
+    if (volume > 0.01f) {
+        lastNonZeroVolume = volume
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -755,7 +773,83 @@ fun TrackOptionsMenuSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val isMuted = volume <= 0.01f
+                    IconButton(
+                        onClick = {
+                            if (isMuted) {
+                                onVolumeChange(lastNonZeroVolume)
+                            } else {
+                                onVolumeChange(0f)
+                            }
+                        },
+                        modifier = Modifier.testTag("track_volume_mute_button"),
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                isMuted -> Icons.AutoMirrored.Filled.VolumeOff
+                                volume < 0.45f -> Icons.AutoMirrored.Filled.VolumeDown
+                                else -> Icons.AutoMirrored.Filled.VolumeUp
+                            },
+                            contentDescription = if (isMuted) {
+                                stringResource(R.string.track_volume_unmute)
+                            } else {
+                                stringResource(R.string.track_volume_mute)
+                            },
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.track_volume_label),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "${(volume.coerceIn(0f, 1f) * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        Slider(
+                            value = volume.coerceIn(0f, 1f),
+                            onValueChange = onVolumeChange,
+                            colors = SliderDefaults.colors(
+                                thumbColor = MaterialTheme.colorScheme.primary,
+                                activeTrackColor = MaterialTheme.colorScheme.primary,
+                                inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("track_volume_slider"),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            )
 
             TrackMenuItem(
                 icon = if (isFavorite) Icons.Default.Favorite else Icons.Outlined.FavoriteBorder,

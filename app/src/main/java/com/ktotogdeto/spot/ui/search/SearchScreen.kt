@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -60,6 +58,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -71,15 +70,6 @@ import com.ktotogdeto.spot.model.CatalogTrackSearchResult
 import com.ktotogdeto.spot.model.Playlist
 import com.ktotogdeto.spot.model.previewSamplePlaylists
 import com.ktotogdeto.spot.ui.theme.SpotTheme
-
-private val sampleSearchQueries = listOf(
-    "The Weeknd",
-    "Miyagi",
-    "Billie Eilish",
-    "Imagine Dragons",
-    "Zivert",
-    "Daft Punk",
-)
 
 @Composable
 fun SearchTracksPane(
@@ -96,6 +86,14 @@ fun SearchTracksPane(
 ) {
     val focusManager = LocalFocusManager.current
     var pendingTrack by remember { mutableStateOf<CatalogTrackSearchResult?>(null) }
+    var localQuery by remember { mutableStateOf(query) }
+
+    LaunchedEffect(query) {
+        if (query.isEmpty() && localQuery.isNotEmpty()) {
+            localQuery = ""
+            pendingTrack = null
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -110,8 +108,11 @@ fun SearchTracksPane(
             Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
+                value = localQuery,
+                onValueChange = { updated ->
+                    localQuery = updated
+                    onQueryChange(updated)
+                },
                 placeholder = {
                     Text(
                         text = stringResource(R.string.search_placeholder),
@@ -126,9 +127,12 @@ fun SearchTracksPane(
                     )
                 },
                 trailingIcon = {
-                    if (query.isNotEmpty()) {
+                    if (localQuery.isNotEmpty()) {
                         IconButton(
-                            onClick = { onQueryChange("") },
+                            onClick = {
+                                localQuery = ""
+                                onQueryChange("")
+                            },
                             modifier = Modifier.testTag("search_clear_button"),
                         ) {
                             Icon(
@@ -140,11 +144,14 @@ fun SearchTracksPane(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Search,
+                ),
                 keyboardActions = KeyboardActions(
                     onSearch = {
                         focusManager.clearFocus()
-                        onSearchSubmit(null)
+                        onSearchSubmit(localQuery)
                     },
                 ),
                 modifier = Modifier
@@ -152,26 +159,10 @@ fun SearchTracksPane(
                     .testTag("track_search_input"),
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = stringResource(R.string.search_metadata_only_badge),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             when (searchState) {
-                is SearchUiState.Idle -> {
-                    SearchIdleContent(
-                        onSuggestionClick = { suggestion ->
-                            focusManager.clearFocus()
-                            onSearchSubmit(suggestion)
-                        },
-                    )
-                }
+                is SearchUiState.Idle -> Unit
 
                 is SearchUiState.Loading -> {
                     Column(
@@ -285,43 +276,6 @@ fun SearchTracksPane(
     }
 }
 
-@Composable
-private fun SearchIdleContent(
-    onSuggestionClick: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = 20.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.search_empty_prompt),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = stringResource(R.string.search_popular_queries),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items(
-                items = sampleSearchQueries,
-                key = { it },
-            ) { suggestion ->
-                AssistChip(
-                    onClick = { onSuggestionClick(suggestion) },
-                    label = { Text(suggestion) },
-                )
-            }
-        }
-    }
-}
 
 @Composable
 fun CatalogTrackRow(

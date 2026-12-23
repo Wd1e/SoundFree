@@ -41,6 +41,13 @@ interface ItunesSearchApi {
         @Query("media") media: String = "music",
         @Query("entity") entity: String = "song",
         @Query("limit") limit: Int = 25,
+        @Query("country") country: String? = null,
+    ): ItunesSearchResponseDto
+
+    @GET("lookup")
+    suspend fun lookupTrack(
+        @Query("id") id: String,
+        @Query("country") country: String? = null,
     ): ItunesSearchResponseDto
 }
 
