@@ -28,6 +28,7 @@ data class ItunesTrackDto(
     @SerialName("artistName") val artistName: String? = null,
     @SerialName("collectionName") val collectionName: String? = null,
     @SerialName("artworkUrl100") val artworkUrl100: String? = null,
+    @SerialName("previewUrl") val previewUrl: String? = null,
     @SerialName("trackTimeMillis") val trackTimeMillis: Long? = null,
     @SerialName("trackViewUrl") val trackViewUrl: String? = null,
     @SerialName("kind") val kind: String? = null,

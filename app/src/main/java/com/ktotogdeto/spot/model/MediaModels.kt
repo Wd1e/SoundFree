@@ -47,6 +47,8 @@ data class Track(
     val albumName: String? = null,
     val durationMs: Long = 0L,
     val imageUrl: String? = null,
+    val audioUrl: String? = null,
+    val previewUrl: String? = null,
     val externalUrl: String? = null,
     val sourceTrackId: String? = null,
     val favorite: Boolean = false,
@@ -74,6 +76,8 @@ data class CatalogTrackSearchResult(
     val albumName: String? = null,
     val artworkUrl: String? = null,
     val durationMs: Long = 0L,
+    val audioUrl: String? = null,
+    val previewUrl: String? = null,
     val externalUrl: String? = null,
 ) {
     val formattedDuration: String

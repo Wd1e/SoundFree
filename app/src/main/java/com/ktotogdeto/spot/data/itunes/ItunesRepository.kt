@@ -26,6 +26,8 @@ class ItunesRepository(
                         albumName = dto.collectionName?.trim()?.takeIf { it.isNotEmpty() },
                         artworkUrl = upgradeArtworkResolution(dto.artworkUrl100),
                         durationMs = (dto.trackTimeMillis ?: 0L).coerceAtLeast(0L),
+                        audioUrl = null,
+                        previewUrl = dto.previewUrl?.trim()?.takeIf { it.isNotEmpty() },
                         externalUrl = dto.trackViewUrl?.trim()?.takeIf { it.isNotEmpty() },
                     )
                 }

@@ -104,6 +104,7 @@ fun AuthenticatedSpotApp(user: AppUser) {
                     libraryRepository = LibraryRepository(db),
                     itunesRepository = ItunesRepository(),
                     currentUserId = user.id,
+                    applicationContext = app.applicationContext,
                 )
             }
         },
