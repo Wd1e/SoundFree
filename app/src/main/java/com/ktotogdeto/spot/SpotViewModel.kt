@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.ktotogdeto.spot.data.audio.ArchiveAudioResolver
+import com.ktotogdeto.spot.data.audio.MusifyAudioResolver
 import com.ktotogdeto.spot.data.audio.PipedAudioResolverRepository
 import com.ktotogdeto.spot.data.audio.SoundCloudAudioResolver
 import com.ktotogdeto.spot.data.firestore.LibraryRepository
@@ -63,6 +65,8 @@ class SpotViewModel(
     applicationContext: Context? = null,
     private val pipedAudioResolverRepository: PipedAudioResolverRepository = PipedAudioResolverRepository(),
     private val soundCloudAudioResolver: SoundCloudAudioResolver = SoundCloudAudioResolver(),
+    private val musifyAudioResolver: MusifyAudioResolver = MusifyAudioResolver(),
+    private val archiveAudioResolver: ArchiveAudioResolver = ArchiveAudioResolver(),
 ) : ViewModel() {
 
     private val _playlistCoverUrls = MutableStateFlow<Map<String, List<String>>>(emptyMap())
@@ -587,7 +591,7 @@ class SpotViewModel(
             onPlayerPositionUpdated = { currentMs, totalMs ->
                 _playerState.update { state ->
                     val track = state.currentTrack
-                    val updatedTrack = if (track != null && totalMs > 0L && track.durationMs != totalMs) {
+                    val updatedTrack = if (track != null && track.durationMs <= 0L && totalMs > 0L) {
                         track.copy(durationMs = totalMs)
                     } else {
                         track
@@ -632,6 +636,8 @@ class SpotViewModel(
                     resolvedAudioCache.remove(activeTrack.id)
                     pipedAudioResolverRepository.invalidateCache(activeTrack.title, activeTrack.artist)
                     soundCloudAudioResolver.invalidateCache(activeTrack.title, activeTrack.artist)
+                    musifyAudioResolver.invalidateCache(activeTrack.title, activeTrack.artist)
+                    archiveAudioResolver.invalidateCache(activeTrack.title, activeTrack.artist)
                     _playerState.update { state ->
                         state.copy(
                             currentTrack = state.currentTrack?.copy(audioUrl = null),
@@ -684,8 +690,29 @@ class SpotViewModel(
         audioPlayerManager?.stop()
         resolveAudioJob = viewModelScope.launch {
             val candidates = coroutineScope {
+                val musifyDeferred = async {
+                    musifyAudioResolver.resolveFullAudioUrl(
+                        title = track.title,
+                        artist = track.artist,
+                        targetDurationMs = track.durationMs,
+                    )
+                }
                 val soundCloudDeferred = async {
-                    soundCloudAudioResolver.resolveFullAudioUrl(
+                    soundCloudAudioResolver.resolveFullAudio(
+                        title = track.title,
+                        artist = track.artist,
+                        targetDurationMs = track.durationMs,
+                    )
+                }
+                val pipedDeferred = async {
+                    pipedAudioResolverRepository.resolvePipedFullUrl(
+                        title = track.title,
+                        artist = track.artist,
+                        targetDurationMs = track.durationMs,
+                    )
+                }
+                val archiveDeferred = async {
+                    archiveAudioResolver.resolveFullAudioUrl(
                         title = track.title,
                         artist = track.artist,
                         targetDurationMs = track.durationMs,
@@ -703,17 +730,25 @@ class SpotViewModel(
                         )
                 }
 
-                val soundCloudFullUrl = soundCloudDeferred.await()
-                val pipedUrl = if (soundCloudFullUrl.isNullOrBlank()) {
-                    pipedAudioResolverRepository.resolvePipedFullUrl(track.title, track.artist)
-                } else {
-                    null
-                }
+                val soundCloudResolved = soundCloudDeferred.await()
+                val soundCloudHighTrustUrl = soundCloudResolved?.takeIf { it.isHighTrust }?.url
+                val soundCloudFallbackUrl = soundCloudResolved?.takeIf { !it.isHighTrust }?.url
+                val musifyUrl = musifyDeferred.await()
+                val pipedUrl = pipedDeferred.await()
+                val archiveUrl = archiveDeferred.await()
                 val itunesUrl = itunesPreviewDeferred.await()
                 val deezerUrl = deezerDeferred.await()
 
-                // Prefer full-length streams (SoundCloud, Piped) first, then 30s previews (iTunes, Deezer) as fallback
-                listOfNotNull(soundCloudFullUrl, pipedUrl, itunesUrl, deezerUrl)
+                // Prefer official/verified full-length streams first, then general full-length, then 30s previews
+                listOfNotNull(
+                    soundCloudHighTrustUrl,
+                    musifyUrl,
+                    pipedUrl,
+                    archiveUrl,
+                    soundCloudFallbackUrl,
+                    itunesUrl,
+                    deezerUrl,
+                )
                     .map { it.trim() }
                     .filter { it.startsWith("https://") || it.startsWith("http://") }
                     .distinct()

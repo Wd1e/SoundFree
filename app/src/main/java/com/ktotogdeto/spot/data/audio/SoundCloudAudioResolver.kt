@@ -14,33 +14,34 @@ import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 @Serializable
-private data class ScUserDto(
+internal data class ScUserDto(
     @SerialName("username") val username: String? = null,
     @SerialName("verified") val verified: Boolean = false,
 )
 
 @Serializable
-private data class ScFormatDto(
+internal data class ScFormatDto(
     @SerialName("protocol") val protocol: String? = null,
     @SerialName("mime_type") val mimeType: String? = null,
 )
 
 @Serializable
-private data class ScTranscodingDto(
+internal data class ScTranscodingDto(
     @SerialName("url") val url: String? = null,
     @SerialName("snipped") val snipped: Boolean = false,
     @SerialName("format") val format: ScFormatDto? = null,
 )
 
 @Serializable
-private data class ScMediaDto(
+internal data class ScMediaDto(
     @SerialName("transcodings") val transcodings: List<ScTranscodingDto> = emptyList(),
 )
 
 @Serializable
-private data class ScTrackDto(
+internal data class ScTrackDto(
     @SerialName("id") val id: Long? = null,
     @SerialName("title") val title: String? = null,
     @SerialName("duration") val duration: Long = 0L,
@@ -65,8 +66,13 @@ private data class ScStreamUrlResponseDto(
 )
 
 private data class CachedStreamEntry(
-    val url: String,
+    val resolved: SoundCloudResolvedAudio,
     val cachedAtMs: Long,
+)
+
+data class SoundCloudResolvedAudio(
+    val url: String,
+    val isHighTrust: Boolean,
 )
 
 class SoundCloudAudioResolver {
@@ -94,7 +100,13 @@ class SoundCloudAudioResolver {
         title: String,
         artist: String,
         targetDurationMs: Long = 0L,
-    ): String? = withContext(Dispatchers.IO) {
+    ): String? = resolveFullAudio(title, artist, targetDurationMs)?.url
+
+    suspend fun resolveFullAudio(
+        title: String,
+        artist: String,
+        targetDurationMs: Long = 0L,
+    ): SoundCloudResolvedAudio? = withContext(Dispatchers.IO) {
         val cleanTitle = title.trim()
         val cleanArtist = artist.trim()
         if (cleanTitle.isEmpty()) return@withContext null
@@ -102,7 +114,7 @@ class SoundCloudAudioResolver {
         val key = cacheKey(cleanTitle, cleanArtist)
         val cached = streamCache[key]
         if (cached != null && (System.currentTimeMillis() - cached.cachedAtMs) < 50 * 60 * 1000L) {
-            return@withContext cached.url
+            return@withContext cached.resolved
         }
 
         val clientId = getOrFetchClientId() ?: return@withContext null
@@ -119,9 +131,9 @@ class SoundCloudAudioResolver {
             }
         }.distinct()
 
-        var streamUrl: String? = null
+        var resolvedAudio: SoundCloudResolvedAudio? = null
         for (query in queries) {
-            streamUrl = searchAndResolve(
+            resolvedAudio = searchAndResolve(
                 query = query,
                 targetTitle = cleanTitle,
                 coreTitle = coreTitle,
@@ -130,13 +142,13 @@ class SoundCloudAudioResolver {
                 targetDurationMs = targetDurationMs,
                 initialClientId = clientId,
             )
-            if (!streamUrl.isNullOrBlank()) break
+            if (resolvedAudio != null) break
         }
 
-        if (!streamUrl.isNullOrBlank()) {
-            streamCache[key] = CachedStreamEntry(streamUrl, System.currentTimeMillis())
+        if (resolvedAudio != null) {
+            streamCache[key] = CachedStreamEntry(resolvedAudio, System.currentTimeMillis())
         }
-        streamUrl
+        resolvedAudio
     }
 
     private suspend fun searchAndResolve(
@@ -147,7 +159,7 @@ class SoundCloudAudioResolver {
         featuredArtists: List<String>,
         targetDurationMs: Long,
         initialClientId: String,
-    ): String? {
+    ): SoundCloudResolvedAudio? {
         var clientId = initialClientId
         val encodedQuery = URLEncoder.encode(query, "UTF-8")
         val searchUrl = "https://api-v2.soundcloud.com/search/tracks?q=$encodedQuery&client_id=$clientId&limit=40"
@@ -200,19 +212,20 @@ class SoundCloudAudioResolver {
                 null
             }
             if (!resolved.isNullOrBlank() && (resolved.startsWith("https://") || resolved.startsWith("http://"))) {
+                val highTrust = isHighTrustTrack(track, targetArtist)
                 Log.d(
                     TAG,
-                    "Resolved full track via SoundCloud (score=$score, plays=${track.playbackCount}): " +
+                    "Resolved full track via SoundCloud (score=$score, highTrust=$highTrust, plays=${track.playbackCount}): " +
                         "'${track.title}' (${track.duration / 1000}s, ${transcoding.format?.protocol})",
                 )
-                return resolved
+                return SoundCloudResolvedAudio(url = resolved, isHighTrust = highTrust)
             }
         }
         Log.d(TAG, "No clean studio full track matched on SoundCloud for '$targetArtist - $targetTitle' (query='$query')")
         return null
     }
 
-    private fun pickBestTranscoding(track: ScTrackDto): ScTranscodingDto? {
+    internal fun pickBestTranscoding(track: ScTrackDto): ScTranscodingDto? {
         val valid = track.media?.transcodings.orEmpty().filter { tc ->
             !tc.snipped &&
                 !tc.url.isNullOrBlank() &&
@@ -234,12 +247,29 @@ class SoundCloudAudioResolver {
         } ?: valid.first()
     }
 
-    private fun scoreTrack(
+    private fun artistVariantsFor(artist: String): List<String> {
+        val normArtist = artist.substringBefore(",").substringBefore("&").trim().lowercase()
+        return listOfNotNull(
+            normArtist.takeIf { it.isNotEmpty() },
+            normArtist.removePrefix("the ").trim().takeIf { it.isNotEmpty() },
+        ).distinct()
+    }
+
+    private fun isHighTrustTrack(track: ScTrackDto, targetArtist: String): Boolean {
+        val scUser = track.user?.username.orEmpty().lowercase()
+        val variants = artistVariantsFor(targetArtist)
+        if (variants.isEmpty()) return track.user?.verified == true
+        val scUserMatches = variants.any { scUser.contains(it) }
+        val plays = track.playbackCount ?: 0L
+        return (track.user?.verified == true && scUserMatches) || (scUserMatches && plays >= 100_000L)
+    }
+
+    internal fun scoreTrack(
         track: ScTrackDto,
         targetTitle: String,
-        coreTitle: String,
+        coreTitle: String = stripBracketNoise(targetTitle).ifEmpty { targetTitle },
         targetArtist: String,
-        featuredArtists: List<String>,
+        featuredArtists: List<String> = extractFeaturedArtists(targetTitle),
         targetDurationMs: Long,
         transcoding: ScTranscodingDto,
     ): Int? {
@@ -251,11 +281,22 @@ class SoundCloudAudioResolver {
         val normTitle = targetTitle.lowercase()
         val normCoreTitle = coreTitle.lowercase()
         val normArtist = targetArtist.substringBefore(",").substringBefore("&").trim().lowercase()
+        val artistVariants = artistVariantsFor(targetArtist)
         val expectedBlob = "$normTitle $normArtist"
         val metadataBlob = "$scTitle\n$scGenre\n$scTags\n$scDesc"
         val titleAndTagsBlob = "$scTitle\n$scGenre\n$scTags"
+        val titleAndUserBlob = "$scTitle\n$scUser"
 
-        // Disqualify covers, phone-mic/amateur recordings, parodies, remixes, slowed/sped-up edits
+        // Reject raw audio file dumps (e.g. "nirvana-come as you are.mp3") which are commonly re-recorded covers/rips
+        if (AUDIO_EXT_IN_TITLE_REGEX.containsMatchIn(scTitle)) {
+            return null
+        }
+        // Reject mashup " x " / " vs " uploads unless requested by the target title/artist
+        if (!expectedBlob.contains(" x ") && !expectedBlob.contains(" vs ") && MASHUP_SEP_REGEX.containsMatchIn(scTitle)) {
+            return null
+        }
+
+        // Disqualify covers, remixes, DJ mixes, slowed/sped-up edits, phonk, bootlegs, live/parodies
         // unless the user explicitly requested that variant in the track title or artist name.
         for ((keyword, regex) in DISQUALIFY_KEYWORD_REGEXES) {
             if (!expectedBlob.contains(keyword) && regex.containsMatchIn(metadataBlob)) {
@@ -267,6 +308,11 @@ class SoundCloudAudioResolver {
                 return null
             }
         }
+        for ((keyword, regex) in TITLE_OR_USER_DISQUALIFY_REGEXES) {
+            if (!expectedBlob.contains(keyword) && regex.containsMatchIn(titleAndUserBlob)) {
+                return null
+            }
+        }
         for ((keyword, regex) in UPLOADER_DISQUALIFY_REGEXES) {
             if (!expectedBlob.contains(keyword) && regex.containsMatchIn(scUser)) {
                 return null
@@ -275,8 +321,9 @@ class SoundCloudAudioResolver {
 
         val plays = track.playbackCount
         val isVerified = track.user?.verified == true
+        val scUserMatchesArtist = artistVariants.any { scUser.contains(it) }
         val titleMatchesExactly = scTitle == normTitle || scTitle == normCoreTitle ||
-            scTitle == "$normArtist - $normCoreTitle" || scTitle == "$normCoreTitle - $normArtist"
+            artistVariants.any { a -> scTitle == "$a - $normCoreTitle" || scTitle == "$normCoreTitle - $a" }
         val titleMatchesFull = titleMatchesExactly || scTitle.contains(normTitle) || scTitle.contains(normCoreTitle)
         val titleTokens = normCoreTitle.split(TOKEN_SPLIT_REGEX).filter { it.length >= 2 }
         val matchedTitleTokens = titleTokens.count { scTitle.contains(it) }
@@ -287,32 +334,38 @@ class SoundCloudAudioResolver {
             return null
         }
 
-        val artistMatchesPrimary = normArtist.isNotEmpty() && (
-            scTitle.contains(normArtist) ||
-                scUser.contains(normArtist) ||
-                scTags.contains(normArtist) ||
-                scDesc.contains(normArtist)
-            )
+        // If a verified account is someone else's artist profile uploading this song title, it's a cover/remix
+        if (isVerified && artistVariants.isNotEmpty() && !scUserMatchesArtist) {
+            return null
+        }
+
+        val artistMatchesPrimary = artistVariants.isNotEmpty() && artistVariants.any { a ->
+            scTitle.contains(a) || scUser.contains(a) || scTags.contains(a) || scDesc.contains(a)
+        }
         val featuredMatched = featuredArtists.any { feat ->
             val f = feat.lowercase()
             scTitle.contains(f) || scUser.contains(f) || scTags.contains(f) || scDesc.contains(f)
         }
-        val artistMatched = normArtist.isEmpty() || artistMatchesPrimary || featuredMatched
+        val artistMatched = artistVariants.isEmpty() || artistMatchesPrimary || featuredMatched
 
-        // Avoid unrelated tracks with the same title unless it's a very popular upload (handles transliteration)
-        if (!artistMatched && (plays ?: 0L) < 25_000L) {
+        // Avoid unrelated tracks with the same title unless it's a very popular exact-title upload
+        if (!artistMatched && (!titleMatchesExactly || (plays ?: 0L) < 100_000L)) {
             return null
         }
 
-        // Reject low-playcount amateur/phone-mic uploads unless uploaded by the verified artist
-        if (plays != null && plays < 2_500L && !(isVerified && artistMatched)) {
+        // Reject low-playcount amateur/phone-mic/tribute uploads unless uploaded by the verified artist
+        if (plays != null && plays < 15_000L && !(isVerified && scUserMatchesArtist)) {
+            return null
+        }
+        // Unverified uploaders whose username doesn't match the artist frequently host unlabeled covers
+        if (!isVerified && !scUserMatchesArtist && (plays ?: 0L) < 50_000L) {
             return null
         }
 
-        // Duration sanity check when target duration is known
+        // Tight duration sanity check so remixes, extended mixes, and sped-up cuts never pass
         if (targetDurationMs > 0L && track.duration > 0L) {
-            val diff = kotlin.math.abs(track.duration - targetDurationMs)
-            val maxAllowedDiff = maxOf(35_000L, (targetDurationMs * 0.28).toLong())
+            val diff = abs(track.duration - targetDurationMs)
+            val maxAllowedDiff = maxOf(12_000L, (targetDurationMs * 0.08).toLong())
             if (diff > maxAllowedDiff) {
                 return null
             }
@@ -326,13 +379,13 @@ class SoundCloudAudioResolver {
             else -> matchedTitleTokens * 6
         }
 
-        if (normArtist.isNotEmpty()) {
+        if (artistVariants.isNotEmpty()) {
             if (artistMatchesPrimary) {
-                score += 22
+                score += 24
             } else if (featuredMatched) {
                 score += 18
             } else {
-                score -= 10
+                score -= 12
             }
         }
 
@@ -340,13 +393,16 @@ class SoundCloudAudioResolver {
             score += 18
         }
 
+        if (!isVerified && !scUserMatchesArtist) {
+            score -= 18
+        }
+
         if (targetDurationMs > 0L && track.duration > 0L) {
-            val diff = kotlin.math.abs(track.duration - targetDurationMs)
+            val diff = abs(track.duration - targetDurationMs)
             score += when {
-                diff <= 8_000L -> 30
-                diff <= 20_000L -> 20
-                diff <= 35_000L -> 8
-                else -> 0
+                diff <= 5_000L -> 40
+                diff <= 10_000L -> 24
+                else -> 8
             }
         }
 
@@ -360,12 +416,12 @@ class SoundCloudAudioResolver {
             }
         }
 
-        if (isVerified && artistMatched) {
-            score += 18
+        if (isVerified && scUserMatchesArtist) {
+            score += 22
         }
 
         if (scTitle.contains("official audio") || scTitle.contains("original")) {
-            score += 6
+            score += 8
         }
 
         if (transcoding.format?.protocol == "progressive") {
@@ -449,7 +505,7 @@ class SoundCloudAudioResolver {
 
     private companion object {
         const val TAG = "SoundCloudResolver"
-        const val MIN_ACCEPTABLE_SCORE = 35
+        const val MIN_ACCEPTABLE_SCORE = 45
         val SUPPORTED_PROTOCOLS = setOf("progressive", "hls")
         val SCRIPT_REGEX = Regex("""https://a-v2\.sndcdn\.com/assets/[^"'\s]+\.js""")
         val CLIENT_ID_REGEX = Regex("""client_id\s*[:=]\s*["']([a-zA-Z0-9]{20,64})["']""")
@@ -457,6 +513,8 @@ class SoundCloudAudioResolver {
         val BRACKET_CONTENT_REGEX = Regex("""\([^)]*\)|\[[^\]]*]""")
         val MULTI_SPACE_REGEX = Regex("""\s+""")
         val FEAT_ARTIST_REGEX = Regex("""(?i)(?:feat\.?|ft\.?|featuring)\s+([^)\]]+)|[\[(]([^/\])]+?)\s+vocal\s+version[^)\]]*[\])]""")
+        val AUDIO_EXT_IN_TITLE_REGEX = Regex("""(?i)\.(mp3|wav|m4a|flac|ogg)(?:\s|$)""")
+        val MASHUP_SEP_REGEX = Regex("""(?i)\s+(?:x|vs\.?)\s+""")
 
         private fun wordRegex(term: String): Regex =
             Regex("(?<![\\p{L}\\p{N}])${Regex.escape(term)}(?![\\p{L}\\p{N}])")
@@ -500,22 +558,29 @@ class SoundCloudAudioResolver {
             "instrumental",
             "инструментал",
             "минус",
+            "minus",
             "remix",
+            "re-mix",
+            "rmx",
             "ремикс",
+            "ремиксы",
             "slowed",
             "reverb",
             "reverbed",
             "sped up",
             "speed up",
             "nightcore",
+            "daycore",
             "8d",
             "mashup",
+            "мэшап",
             "bootleg",
             "frenchcore",
             "hardstyle",
             "dubstep",
             "slap house",
             "bass boosted",
+            "bassboost",
             "jazz version",
             "lofi",
             "lo-fi",
@@ -523,6 +588,23 @@ class SoundCloudAudioResolver {
             "ускор",
             "kick edit",
             "demo version",
+            "radio edit",
+            "club mix",
+            "extended mix",
+            "dj mix",
+            "vip mix",
+            "tiktok",
+            "tik tok",
+            "1 hour",
+            "type beat",
+            "backing track",
+            "ringtone",
+            "snippet",
+            "teaser",
+            "reaction",
+            "concert",
+            "концерт",
+            "лайв",
         ).map { it to wordRegex(it) }
 
         val TITLE_OR_TAGS_ONLY_DISQUALIFY_REGEXES: List<Pair<String, Regex>> = listOf(
@@ -532,6 +614,7 @@ class SoundCloudAudioResolver {
             "sped",
             "flip",
             "rework",
+            "refix",
             "dnb",
             "drum & bass",
             "edit",
@@ -539,14 +622,54 @@ class SoundCloudAudioResolver {
             "unreleased",
         ).map { it to wordRegex(it) }
 
+        val TITLE_OR_USER_DISQUALIFY_REGEXES: List<Pair<String, Regex>> = listOf(
+            "mix",
+            "микс",
+            "dj",
+            "phonk",
+            "фонк",
+            "club",
+            "extended",
+            "pitched",
+            "slow",
+            "bit",
+            "бит",
+            "version",
+            "версия",
+        ).map { it to wordRegex(it) }
+
         val UPLOADER_DISQUALIFY_REGEXES: List<Pair<String, Regex>> = listOf(
             "cover",
             "covers",
+            "cover band",
+            "tribute",
+            "tribute band",
+            "трибьют",
             "karaoke",
             "кавер",
             "караоке",
+            "parody",
+            "пародия",
+            "acoustic",
+            "акустика",
+            "unplugged",
+            "instrumental",
+            "инструментал",
+            "minus",
+            "минус",
+            "lofi",
+            "lo-fi",
             "remix",
+            "ремикс",
             "nightcore",
+            "phonk",
+            "фонк",
+            "slowed",
+            "reverb",
+            "mashup",
+            "bootleg",
+            "8d",
+            "dj",
         ).map { it to wordRegex(it) }
     }
 }
