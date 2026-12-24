@@ -35,6 +35,7 @@ data class Playlist(
 ) {
     val effectiveCoverUrls: List<String>
         get() = coverUrls
+            .filter { it.isNotBlank() }
             .ifEmpty { listOfNotNull(imageUrl?.takeIf { it.isNotBlank() }) }
             .distinct()
             .take(4)

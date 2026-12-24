@@ -40,8 +40,10 @@ class SpotAudioPlayerManager(
     private val onPlayerPositionUpdated: (currentMs: Long, totalMs: Long) -> Unit = { _, _ -> },
     private val onPlayerTrackEnded: () -> Unit = {},
     private val onPlayerErrorOccurred: (String) -> Unit = {},
+    private val onPlayerVolumeChanged: (Float) -> Unit = {},
     onSkipNextRequested: () -> Unit = {},
     onSkipPreviousRequested: () -> Unit = {},
+    onTaskRemovedRequested: () -> Unit = {},
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -82,11 +84,23 @@ class SpotAudioPlayerManager(
             stopProgressTracker()
             onPlayerErrorOccurred(error.localizedMessage ?: "Ошибка воспроизведения аудио")
         }
+
+        override fun onVolumeChanged(volume: Float) {
+            val clamped = volume.coerceIn(0f, 1f)
+            currentVolume = clamped
+            onPlayerVolumeChanged(clamped)
+        }
     }
 
     init {
         SpotAudioPlaybackBridge.onSkipNextRequested = onSkipNextRequested
         SpotAudioPlaybackBridge.onSkipPreviousRequested = onSkipPreviousRequested
+        SpotAudioPlaybackBridge.onVolumeChangedFromNotification = { newVol ->
+            val clamped = newVol.coerceIn(0f, 1f)
+            currentVolume = clamped
+            onPlayerVolumeChanged(clamped)
+        }
+        SpotAudioPlaybackBridge.onTaskRemovedRequested = onTaskRemovedRequested
         connectController()
     }
 
@@ -278,6 +292,8 @@ class SpotAudioPlayerManager(
         controllerFuture = null
         SpotAudioPlaybackBridge.onSkipNextRequested = null
         SpotAudioPlaybackBridge.onSkipPreviousRequested = null
+        SpotAudioPlaybackBridge.onVolumeChangedFromNotification = null
+        SpotAudioPlaybackBridge.onTaskRemovedRequested = null
         scope.cancel()
     }
 

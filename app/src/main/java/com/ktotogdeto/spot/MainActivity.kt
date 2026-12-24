@@ -10,7 +10,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,7 +42,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.auth.userProfileChangeRequest
 import com.google.firebase.firestore.FirebaseFirestore
+import com.ktotogdeto.spot.data.auth.ProfilePreferences
 import com.ktotogdeto.spot.data.auth.authStateFlow
 import com.ktotogdeto.spot.data.auth.signOutFromGoogle
 import com.ktotogdeto.spot.data.firestore.LibraryRepository
@@ -46,6 +59,8 @@ import com.ktotogdeto.spot.ui.home.HomeTab
 import com.ktotogdeto.spot.ui.playlist.PlaylistDetailScreen
 import com.ktotogdeto.spot.ui.theme.SpotTheme
 import com.ktotogdeto.spot.ui.track.TrackScreen
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 sealed interface AuthenticatedDestination {
     data object Home : AuthenticatedDestination
@@ -96,6 +111,16 @@ fun AuthenticatedSpotApp(user: AppUser) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val profilePrefs = remember(context) { ProfilePreferences(context) }
+
+    var effectiveUser by remember(user.id) {
+        mutableStateOf(
+            user.copy(
+                displayName = profilePrefs.getDisplayName(user.id) ?: user.displayName,
+                avatarUrl = profilePrefs.getAvatarUriString(user.id) ?: user.avatarUrl,
+            ),
+        )
+    }
 
     val viewModel: SpotViewModel = viewModel(
         key = user.id,
@@ -153,7 +178,64 @@ fun AuthenticatedSpotApp(user: AppUser) {
 
     val livePlaylists = (playlistsState as? UiState.Success)?.data.orEmpty()
 
-    Crossfade(targetState = destination, label = "AppScreenTransition") { current ->
+    AnimatedContent(
+        targetState = destination,
+        contentKey = { dest ->
+            when (dest) {
+                is AuthenticatedDestination.Home -> "home"
+                is AuthenticatedDestination.PlaylistDetail -> "playlist_${dest.playlist.id}"
+                is AuthenticatedDestination.TrackPlayer -> "player"
+            }
+        },
+        transitionSpec = {
+            when {
+                targetState is AuthenticatedDestination.TrackPlayer -> {
+                    (slideInVertically(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                        initialOffsetY = { it / 2 },
+                    ) + fadeIn(tween(220))) togetherWith
+                        (scaleOut(
+                            targetScale = 0.96f,
+                            animationSpec = tween(220),
+                        ) + fadeOut(tween(180)))
+                }
+
+                initialState is AuthenticatedDestination.TrackPlayer -> {
+                    (scaleIn(
+                        initialScale = 0.96f,
+                        animationSpec = tween(240),
+                    ) + fadeIn(tween(200))) togetherWith
+                        (slideOutVertically(
+                            animationSpec = tween(260, easing = FastOutSlowInEasing),
+                            targetOffsetY = { it / 2 },
+                        ) + fadeOut(tween(180)))
+                }
+
+                targetState is AuthenticatedDestination.PlaylistDetail -> {
+                    (slideInHorizontally(
+                        animationSpec = tween(250, easing = FastOutSlowInEasing),
+                        initialOffsetX = { it / 3 },
+                    ) + fadeIn(tween(210))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(230, easing = FastOutSlowInEasing),
+                            targetOffsetX = { -it / 6 },
+                        ) + fadeOut(tween(170)))
+                }
+
+                else -> {
+                    (slideInHorizontally(
+                        animationSpec = tween(250, easing = FastOutSlowInEasing),
+                        initialOffsetX = { -it / 4 },
+                    ) + fadeIn(tween(210))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(230, easing = FastOutSlowInEasing),
+                            targetOffsetX = { it / 3 },
+                        ) + fadeOut(tween(170)))
+                }
+            }
+        },
+        label = "AppScreenTransition",
+    ) { current ->
         when (current) {
             is AuthenticatedDestination.Home -> {
                 if (activeTab == HomeTab.SEARCH) {
@@ -163,7 +245,7 @@ fun AuthenticatedSpotApp(user: AppUser) {
                     }
                 }
                 HomeScreen(
-                    user = user,
+                    user = effectiveUser,
                     activeTab = activeTab,
                     playlistsState = playlistsState,
                     likedTracksState = likedTracksState,
@@ -202,6 +284,29 @@ fun AuthenticatedSpotApp(user: AppUser) {
                     onPlayerClick = {
                         previousBeforePlayer = AuthenticatedDestination.Home
                         destination = AuthenticatedDestination.TrackPlayer
+                    },
+                    onUpdateProfile = { newName, newAvatarUri ->
+                        scope.launch {
+                            val cleanName = newName.trim()
+                            if (cleanName.isNotEmpty()) {
+                                profilePrefs.setDisplayName(user.id, cleanName)
+                                runCatching {
+                                    Firebase.auth.currentUser?.updateProfile(
+                                        userProfileChangeRequest { displayName = cleanName },
+                                    )?.await()
+                                }
+                            }
+                            val savedAvatarUri = if (newAvatarUri != null) {
+                                profilePrefs.saveAvatarFromUri(user.id, newAvatarUri)
+                            } else {
+                                null
+                            }
+                            effectiveUser = effectiveUser.copy(
+                                displayName = cleanName.ifEmpty { effectiveUser.displayName },
+                                avatarUrl = savedAvatarUri ?: effectiveUser.avatarUrl,
+                            )
+                            snackbarHostState.showSnackbar(context.getString(R.string.profile_saved))
+                        }
                     },
                     onLogoutClick = {
                         viewModel.stopPlayback()

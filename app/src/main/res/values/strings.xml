@@ -96,7 +96,23 @@
     <string name="track_volume_label">Громкость</string>
     <string name="track_volume_mute">Выключить звук</string>
     <string name="track_volume_unmute">Включить звук</string>
+    <string name="track_volume_up">Увеличить громкость</string>
     <string name="playback_notification_channel_name">Воспроизведение музыки</string>
+    <string name="notification_volume_down">Тише (%1$d%%)</string>
+    <string name="notification_volume_up">Громче (%1$d%%)</string>
+
+    <!-- Profile Editor -->
+    <string name="profile_title">Профиль</string>
+    <string name="profile_name_label">Имя</string>
+    <string name="profile_name_hint">Введите ваше имя</string>
+    <string name="profile_change_avatar">Сменить аватарку</string>
+    <string name="profile_saved">Профиль обновлён</string>
+
+    <!-- Playlist Menu & Track Swipe -->
+    <string name="playlist_more_options">Действия с плейлистом</string>
+    <string name="swipe_delete">Удалить</string>
+    <string name="swipe_favorite_add">В любимые</string>
+    <string name="swipe_favorite_remove">Убрать</string>
 
     <plurals name="track_count">
         <item quantity="one">%d трек</item>

@@ -2,8 +2,24 @@ package com.ktotogdeto.spot.ui.track
 
 import android.content.Intent
 import android.content.res.Configuration
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -52,23 +68,32 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +101,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ktotogdeto.spot.R
 import com.ktotogdeto.spot.model.GlobalPlayerState
@@ -83,6 +109,7 @@ import com.ktotogdeto.spot.model.RepeatMode
 import com.ktotogdeto.spot.model.Track
 import com.ktotogdeto.spot.model.isFavoritesPlaylist
 import com.ktotogdeto.spot.model.previewSampleTracks
+import com.ktotogdeto.spot.ui.components.AnimatedEqualizerBars
 import com.ktotogdeto.spot.ui.theme.SpotTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -127,8 +154,12 @@ fun TrackScreen(
 ) {
     val context = LocalContext.current
     val currentTrack = playerState.currentTrack
+    LaunchedEffect(currentTrack == null) {
+        if (currentTrack == null) {
+            onBackClick()
+        }
+    }
     if (currentTrack == null) {
-        onBackClick()
         return
     }
     val playlistTitle = playerState.currentPlaylist?.title ?: stringResource(R.string.playlist_header_title)
@@ -182,11 +213,13 @@ fun TrackScreen(
         onNavigateToPlaylist = onNavigateToPlaylist,
         onShareTrack = {
             isMenuVisible = false
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, shareText)
+            runCatching {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                }
+                context.startActivity(Intent.createChooser(sendIntent, shareSubject))
             }
-            context.startActivity(Intent.createChooser(sendIntent, shareSubject))
         },
         onOpenArtistTracks = {
             isMenuVisible = false
@@ -242,6 +275,7 @@ fun TrackContent(
         topBar = {
             TrackHeader(
                 playlistTitle = uiState.playlistTitle,
+                isPlaying = uiState.isPlaying,
                 onBackClick = onBackClick,
                 onMenuClick = onMenuClick,
             )
@@ -272,8 +306,10 @@ fun TrackContent(
                         contentAlignment = Alignment.Center,
                     ) {
                         TrackArtwork(
+                            trackId = uiState.track.id,
                             imageUrl = uiState.track.imageUrl,
                             title = uiState.track.title,
+                            isPlaying = uiState.isPlaying,
                             modifier = Modifier.fillMaxHeight(0.85f),
                         )
                     }
@@ -314,6 +350,12 @@ fun TrackContent(
                             onRepeatToggle = onRepeatToggle,
                             modifier = Modifier.fillMaxWidth(),
                         )
+
+                        TrackVolumeBar(
+                            volume = uiState.volume,
+                            onVolumeChange = onVolumeChange,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
             } else {
@@ -321,22 +363,24 @@ fun TrackContent(
                     modifier = Modifier
                         .widthIn(max = 520.dp)
                         .fillMaxSize()
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     TrackArtwork(
+                        trackId = uiState.track.id,
                         imageUrl = uiState.track.imageUrl,
                         title = uiState.track.title,
+                        isPlaying = uiState.isPlaying,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
                             .padding(horizontal = 12.dp),
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     TrackMetadataSection(
                         track = uiState.track,
@@ -368,7 +412,13 @@ fun TrackContent(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    TrackVolumeBar(
+                        volume = uiState.volume,
+                        onVolumeChange = onVolumeChange,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
             }
         }
@@ -378,8 +428,6 @@ fun TrackContent(
         TrackOptionsMenuSheet(
             track = uiState.track,
             isFavorite = uiState.isFavorite,
-            volume = uiState.volume,
-            onVolumeChange = onVolumeChange,
             onDismiss = onDismissMenu,
             onFavoriteToggle = {
                 onFavoriteToggle()
@@ -400,6 +448,7 @@ fun TrackContent(
 @Composable
 fun TrackHeader(
     playlistTitle: String,
+    isPlaying: Boolean,
     onBackClick: () -> Unit,
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -429,18 +478,32 @@ fun TrackHeader(
                 )
             }
 
-            Text(
-                text = playlistTitle,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurface,
+            Row(
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 8.dp),
-                textAlign = TextAlign.Center,
-            )
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isPlaying) {
+                    AnimatedEqualizerBars(
+                        isPlaying = true,
+                        maxHeight = 14.dp,
+                        barWidth = 2.5.dp,
+                        spacing = 2.dp,
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(
+                    text = playlistTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+            }
 
             IconButton(
                 onClick = onMenuClick,
@@ -458,30 +521,65 @@ fun TrackHeader(
 
 @Composable
 fun TrackArtwork(
+    trackId: String,
     imageUrl: String?,
     title: String,
+    isPlaying: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .aspectRatio(1f)
-            .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Default.MusicNote,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-            modifier = Modifier.size(96.dp),
-        )
-        if (!imageUrl.isNullOrBlank()) {
-            AsyncImage(
-                model = imageUrl,
-                contentDescription = title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+    val artworkScale by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.91f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "ArtworkScale",
+    )
+    val artworkShadow by animateDpAsState(
+        targetValue = if (isPlaying) 18.dp else 4.dp,
+        animationSpec = tween(durationMillis = 320),
+        label = "ArtworkShadow",
+    )
+
+    AnimatedContent(
+        targetState = trackId to imageUrl,
+        transitionSpec = {
+            (fadeIn(tween(240)) + scaleIn(initialScale = 0.94f, animationSpec = tween(240)))
+                .togetherWith(fadeOut(tween(180)) + scaleOut(targetScale = 0.96f, animationSpec = tween(180)))
+        },
+        label = "ArtworkTrackChange",
+        modifier = modifier,
+    ) { (_, url) ->
+        Box(
+            modifier = Modifier
+                .aspectRatio(1f)
+                .graphicsLayer {
+                    scaleX = artworkScale
+                    scaleY = artworkScale
+                }
+                .shadow(
+                    elevation = artworkShadow,
+                    shape = RoundedCornerShape(24.dp),
+                    clip = false,
+                )
+                .clip(RoundedCornerShape(24.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.MusicNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.size(96.dp),
             )
+            if (!url.isNullOrBlank()) {
+                AsyncImage(
+                    model = url,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
@@ -498,31 +596,64 @@ fun TrackMetadataSection(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            val subtitle = buildString {
-                append(track.artist)
-                if (!track.albumName.isNullOrBlank()) {
-                    append(" • ")
-                    append(track.albumName)
+        AnimatedContent(
+            targetState = track,
+            contentKey = { it.id to it.title },
+            transitionSpec = {
+                fadeIn(tween(220)).togetherWith(fadeOut(tween(160)))
+            },
+            label = "TrackTitleTransition",
+            modifier = Modifier.weight(1f),
+        ) { animatedTrack ->
+            Column {
+                Text(
+                    text = animatedTrack.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        repeatDelayMillis = 1800,
+                        initialDelayMillis = 800,
+                        spacing = MarqueeSpacing(28.dp),
+                        velocity = 36.dp,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                val subtitle = buildString {
+                    append(animatedTrack.artist)
+                    if (!animatedTrack.albumName.isNullOrBlank()) {
+                        append(" • ")
+                        append(animatedTrack.albumName)
+                    }
                 }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        repeatDelayMillis = 1800,
+                        initialDelayMillis = 800,
+                        spacing = MarqueeSpacing(28.dp),
+                        velocity = 36.dp,
+                    ),
+                )
             }
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
+
+        val heartScale by animateFloatAsState(
+            targetValue = if (isFavorite) 1.12f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+            label = "FavoriteHeartScale",
+        )
 
         IconButton(
             onClick = onFavoriteToggle,
@@ -536,8 +667,138 @@ fun TrackMetadataSection(
                     stringResource(R.string.add_favorite_content_description)
                 },
                 tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(26.dp),
+                modifier = Modifier
+                    .size(26.dp)
+                    .graphicsLayer {
+                        scaleX = heartScale
+                        scaleY = heartScale
+                    },
             )
+        }
+    }
+}
+
+@Composable
+fun SpotSleekSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    activeColor: Color = MaterialTheme.colorScheme.primary,
+    inactiveColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
+    thumbColor: Color = MaterialTheme.colorScheme.primary,
+    showThumbAlways: Boolean = true,
+) {
+    val clampedValue = value.coerceIn(0f, 1f)
+    var isDragging by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragging) 6.dp else 4.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "SleekSliderTrackHeight",
+    )
+    val thumbRadius by animateDpAsState(
+        targetValue = when {
+            isDragging -> 8.dp
+            showThumbAlways -> 5.5.dp
+            else -> 0.dp
+        },
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "SleekSliderThumbRadius",
+    )
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(36.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+        val thumbPadPx = with(density) { 8.dp.toPx() }
+        val usableWidthPx = (widthPx - thumbPadPx * 2f).coerceAtLeast(1f)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(usableWidthPx) {
+                    detectTapGestures { offset ->
+                        val next = ((offset.x - thumbPadPx) / usableWidthPx).coerceIn(0f, 1f)
+                        currentOnValueChange(next)
+                        currentOnValueChangeFinished()
+                    }
+                }
+                .pointerInput(usableWidthPx) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            isDragging = true
+                            val next = ((offset.x - thumbPadPx) / usableWidthPx).coerceIn(0f, 1f)
+                            currentOnValueChange(next)
+                        },
+                        onDragEnd = {
+                            isDragging = false
+                            currentOnValueChangeFinished()
+                        },
+                        onDragCancel = {
+                            isDragging = false
+                            currentOnValueChangeFinished()
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val next = ((change.position.x - thumbPadPx) / usableWidthPx).coerceIn(0f, 1f)
+                            currentOnValueChange(next)
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val trackHeightPx = trackHeight.toPx()
+                val centerY = size.height / 2f
+                val startX = thumbPadPx
+                val endX = (size.width - thumbPadPx).coerceAtLeast(startX + 1f)
+                val trackWidth = endX - startX
+                val cornerRadius = CornerRadius(trackHeightPx / 2f, trackHeightPx / 2f)
+
+                drawRoundRect(
+                    color = inactiveColor,
+                    topLeft = Offset(startX, centerY - trackHeightPx / 2f),
+                    size = Size(trackWidth, trackHeightPx),
+                    cornerRadius = cornerRadius,
+                )
+
+                val activeWidth = (trackWidth * clampedValue).coerceIn(0f, trackWidth)
+                if (activeWidth > 0f) {
+                    drawRoundRect(
+                        color = activeColor,
+                        topLeft = Offset(startX, centerY - trackHeightPx / 2f),
+                        size = Size(activeWidth, trackHeightPx),
+                        cornerRadius = cornerRadius,
+                    )
+                }
+
+                val thumbX = startX + activeWidth
+                val radiusPx = thumbRadius.toPx()
+                if (radiusPx > 0.5f) {
+                    if (isDragging) {
+                        drawCircle(
+                            color = thumbColor.copy(alpha = 0.20f),
+                            radius = radiusPx * 1.75f,
+                            center = Offset(thumbX, centerY),
+                        )
+                    }
+                    drawCircle(
+                        color = thumbColor,
+                        radius = radiusPx,
+                        center = Offset(thumbX, centerY),
+                    )
+                }
+            }
         }
     }
 }
@@ -554,32 +815,36 @@ fun TrackProgressSection(
     val currentPositionMs = (clampedProgress * durationMs).toLong()
 
     Column(modifier = modifier) {
-        Slider(
+        SpotSleekSlider(
             value = clampedProgress,
             onValueChange = onProgressChange,
             onValueChangeFinished = onProgressChangeFinished,
-            colors = SliderDefaults.colors(
-                thumbColor = MaterialTheme.colorScheme.primary,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-            ),
+            showThumbAlways = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("track_seek_slider"),
         )
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
                 text = formatTime(currentPositionMs),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    fontSize = 12.sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 text = formatTime(durationMs),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    fontSize = 12.sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -631,26 +896,48 @@ fun TrackPlaybackControls(
             )
         }
 
+        val playButtonScale by animateFloatAsState(
+            targetValue = if (isPlaying) 1.04f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+            label = "PlayButtonScale",
+        )
+
         Box(
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(68.dp)
+                .graphicsLayer {
+                    scaleX = playButtonScale
+                    scaleY = playButtonScale
+                }
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primary)
                 .clickable { onPlayPauseClick() }
                 .testTag("track_play_pause_button"),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (isPlaying) {
-                    stringResource(R.string.pause_content_description)
-                } else {
-                    stringResource(R.string.play_content_description)
+            AnimatedContent(
+                targetState = isPlaying,
+                transitionSpec = {
+                    (scaleIn(initialScale = 0.72f, animationSpec = tween(160)) + fadeIn(tween(160)))
+                        .togetherWith(scaleOut(targetScale = 0.72f, animationSpec = tween(120)) + fadeOut(tween(120)))
                 },
-                tint = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(36.dp),
-            )
+                label = "PlayPauseIcon",
+            ) { playing ->
+                Icon(
+                    imageVector = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (playing) {
+                        stringResource(R.string.pause_content_description)
+                    } else {
+                        stringResource(R.string.play_content_description)
+                    },
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(36.dp),
+                )
+            }
         }
 
         IconButton(
@@ -687,15 +974,93 @@ fun TrackPlaybackControls(
     }
 }
 
+@Composable
+fun TrackVolumeBar(
+    volume: Float,
+    onVolumeChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var lastNonZeroVolume by remember { mutableFloatStateOf(volume.takeIf { it > 0.01f } ?: 0.7f) }
+    if (volume > 0.01f) {
+        lastNonZeroVolume = volume
+    }
+    val clamped = volume.coerceIn(0f, 1f)
+    val isMuted = clamped <= 0.01f
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = {
+                    if (isMuted) {
+                        onVolumeChange(lastNonZeroVolume)
+                    } else {
+                        onVolumeChange(0f)
+                    }
+                },
+                modifier = Modifier.testTag("track_volume_mute_button"),
+            ) {
+                Icon(
+                    imageVector = when {
+                        isMuted -> Icons.AutoMirrored.Filled.VolumeOff
+                        clamped < 0.45f -> Icons.AutoMirrored.Filled.VolumeDown
+                        else -> Icons.AutoMirrored.Filled.VolumeUp
+                    },
+                    contentDescription = if (isMuted) {
+                        stringResource(R.string.track_volume_unmute)
+                    } else {
+                        stringResource(R.string.track_volume_mute)
+                    },
+                    tint = if (isMuted) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            SpotSleekSlider(
+                value = clamped,
+                onValueChange = onVolumeChange,
+                showThumbAlways = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("track_volume_slider"),
+            )
+
+            Text(
+                text = "${(clamped * 100f).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    fontSize = 12.sp,
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier
+                    .width(42.dp)
+                    .padding(end = 10.dp),
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackOptionsMenuSheet(
     track: Track,
     isFavorite: Boolean,
-    volume: Float = 1f,
     showRemoveFromPlaylist: Boolean = true,
     modifier: Modifier = Modifier,
-    onVolumeChange: (Float) -> Unit = {},
     onDismiss: () -> Unit = {},
     onFavoriteToggle: () -> Unit = {},
     onNavigateToPlaylist: () -> Unit = {},
@@ -704,10 +1069,6 @@ fun TrackOptionsMenuSheet(
     onRemoveFromPlaylist: () -> Unit = {},
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var lastNonZeroVolume by remember { mutableStateOf(volume.takeIf { it > 0.01f } ?: 0.7f) }
-    if (volume > 0.01f) {
-        lastNonZeroVolume = volume
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -770,79 +1131,6 @@ fun TrackOptionsMenuSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 6.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val isMuted = volume <= 0.01f
-                    IconButton(
-                        onClick = {
-                            if (isMuted) {
-                                onVolumeChange(lastNonZeroVolume)
-                            } else {
-                                onVolumeChange(0f)
-                            }
-                        },
-                        modifier = Modifier.testTag("track_volume_mute_button"),
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                isMuted -> Icons.AutoMirrored.Filled.VolumeOff
-                                volume < 0.45f -> Icons.AutoMirrored.Filled.VolumeDown
-                                else -> Icons.AutoMirrored.Filled.VolumeUp
-                            },
-                            contentDescription = if (isMuted) {
-                                stringResource(R.string.track_volume_unmute)
-                            } else {
-                                stringResource(R.string.track_volume_mute)
-                            },
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.track_volume_label),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "${(volume.coerceIn(0f, 1f) * 100f).roundToInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        Slider(
-                            value = volume.coerceIn(0f, 1f),
-                            onValueChange = onVolumeChange,
-                            colors = SliderDefaults.colors(
-                                thumbColor = MaterialTheme.colorScheme.primary,
-                                activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("track_volume_slider"),
-                        )
-                    }
                 }
             }
 
@@ -928,7 +1216,7 @@ fun ArtistTracksSheet(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(
                     items = tracks,
-                    key = { it.id },
+                    key = { "${it.playlistId}:${it.id}" },
                 ) { track ->
                     val isSelected = track.id == currentTrackId
                     Surface(

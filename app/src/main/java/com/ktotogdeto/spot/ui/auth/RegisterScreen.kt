@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.MusicNote
@@ -128,114 +126,72 @@ fun AuthContent(
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 520.dp)
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 28.dp, vertical = 20.dp),
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Spacer(modifier = Modifier.height(20.dp))
+                AuthLogo()
 
-                AuthHeader()
+                Spacer(modifier = Modifier.height(48.dp))
 
-                Spacer(modifier = Modifier.height(32.dp))
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.fillMaxWidth(),
+                AnimatedVisibility(
+                    visible = uiState.errorMessage != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
                 ) {
-                    AnimatedVisibility(
-                        visible = uiState.errorMessage != null,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
-                        uiState.errorMessage?.let { error ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 12.dp),
-                            ) {
-                                Text(
-                                    text = error,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(12.dp),
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
+                    uiState.errorMessage?.let { error ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 16.dp),
+                        ) {
+                            Text(
+                                text = error,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(12.dp),
+                                textAlign = TextAlign.Center,
+                            )
                         }
                     }
-
-                    GoogleSignInButton(
-                        isLoading = uiState.isLoading,
-                        onClick = onGoogleSignInClick,
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Text(
-                        text = stringResource(R.string.register_disclaimer),
-                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                        textAlign = TextAlign.Center,
-                        lineHeight = 16.sp,
-                    )
                 }
+
+                GoogleSignInButton(
+                    isLoading = uiState.isLoading,
+                    onClick = onGoogleSignInClick,
+                )
             }
         }
     }
 }
 
 @Composable
-fun AuthHeader(modifier: Modifier = Modifier) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier,
+fun AuthLogo(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(116.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(96.dp)
+                .size(86.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(MaterialTheme.colorScheme.primary),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = stringResource(R.string.spot_music_title),
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(44.dp),
-                )
-            }
+            Icon(
+                imageVector = Icons.Default.MusicNote,
+                contentDescription = stringResource(R.string.spot_music_title),
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(50.dp),
+            )
         }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = stringResource(R.string.spot_music_title),
-            style = MaterialTheme.typography.headlineLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            fontWeight = FontWeight.Bold,
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = stringResource(R.string.register_subtitle),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 12.dp),
-        )
     }
 }
 
@@ -301,7 +257,7 @@ fun AuthScreenLightPreview() {
 fun AuthScreenDarkPreview() {
     SpotTheme(darkTheme = true) {
         AuthContent(
-            uiState = AuthUiState(errorMessage = "Не удалось выполнить вход"),
+            uiState = AuthUiState(),
             onGoogleSignInClick = {},
         )
     }

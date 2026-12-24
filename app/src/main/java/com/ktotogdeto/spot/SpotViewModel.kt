@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.random.Random
 
 sealed interface SearchUiState {
@@ -193,7 +194,7 @@ class SpotViewModel(
                 initialValue = UiState.Loading,
             )
 
-    private val loadedTracksCache = mutableMapOf<String, List<Track>>()
+    private val loadedTracksCache = ConcurrentHashMap<String, List<Track>>()
 
     private val _sourceTrackIdsByPlaylist = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
     val sourceTrackIdsByPlaylist: StateFlow<Map<String, Set<String>>> =
@@ -364,9 +365,16 @@ class SpotViewModel(
                     if (_selectedPlaylistId.value == playlistId) {
                         _selectedPlaylistId.value = null
                     }
-                    if (_playerState.value.currentPlaylist?.id == playlistId) {
-                        stopPlaybackTicker()
-                        _playerState.value = GlobalPlayerState()
+                    val currentPlayer = _playerState.value
+                    if (currentPlayer.currentPlaylist?.id == playlistId ||
+                        currentPlayer.currentTrack?.playlistId == playlistId
+                    ) {
+                        stopAudioEngine()
+                        _playerState.value = GlobalPlayerState(
+                            volume = currentPlayer.volume,
+                            isShuffle = currentPlayer.isShuffle,
+                            repeatMode = currentPlayer.repeatMode,
+                        )
                     }
                     _snackbarMessages.tryEmit("Плейлист удалён")
                     onDeleted()
@@ -447,6 +455,9 @@ class SpotViewModel(
                 return
             }
         }
+        if (playlistId.isBlank() || playlistId == FAVORITES_PLAYLIST_ID) {
+            return
+        }
         // Optimistic update for responsive player heart
         _playerState.update { state ->
             val updatedCurrent = if (state.currentTrack?.id == trackId) {
@@ -473,30 +484,41 @@ class SpotViewModel(
 
     fun unlikeFromFavorites(track: Track) {
         val targetKey = track.favoriteDedupKey()
-        val matchingTracks = loadedTracksCache.values
+        val matchingTracks = (loadedTracksCache.values
             .flatten()
-            .filter { it.favorite && it.favoriteDedupKey() == targetKey }
-            .ifEmpty { listOf(track) }
+            .filter { it.id == track.id || (it.favorite && it.favoriteDedupKey() == targetKey) } + track)
+            .filter { it.playlistId.isNotBlank() && it.id.isNotBlank() }
+            .distinctBy { "${it.playlistId}:${it.id}" }
 
-        val matchingIds = matchingTracks.map { it.id }.toSet()
+        val matchingIds = matchingTracks.map { it.id }.toSet() + track.id
+
+        val currentState = _playerState.value
+        val currentInFavorites = currentState.currentPlaylist?.isFavoritesPlaylist == true
+        val currentTrackRemoved = currentInFavorites && currentState.currentTrack?.id in matchingIds
+        if (currentTrackRemoved) {
+            stopAudioEngine()
+        }
 
         _playerState.update { state ->
             if (state.currentPlaylist?.isFavoritesPlaylist == true) {
                 val remaining = state.playlist.filterNot { it.id in matchingIds }
-                val nextCurrent = if (state.currentTrack?.id in matchingIds) {
-                    remaining.firstOrNull()
+                if (state.currentTrack?.id in matchingIds) {
+                    if (remaining.isEmpty()) {
+                        GlobalPlayerState(
+                            volume = state.volume,
+                            isShuffle = state.isShuffle,
+                            repeatMode = state.repeatMode,
+                        )
+                    } else {
+                        state.copy(
+                            currentTrack = null,
+                            currentPositionMs = 0L,
+                            isPlaying = false,
+                            playlist = remaining,
+                        )
+                    }
                 } else {
-                    state.currentTrack
-                }
-                if (nextCurrent == null) {
-                    stopPlaybackTicker()
-                    GlobalPlayerState()
-                } else {
-                    state.copy(
-                        currentTrack = nextCurrent,
-                        currentPositionMs = if (state.currentTrack?.id in matchingIds) 0L else state.currentPositionMs,
-                        playlist = remaining,
-                    )
+                    state.copy(playlist = remaining)
                 }
             } else {
                 val updatedCurrent = if (state.currentTrack?.id in matchingIds) {
@@ -552,7 +574,7 @@ class SpotViewModel(
     }
 
     private var pendingFallbackUrls: List<String> = emptyList()
-    private val resolvedAudioCache = mutableMapOf<String, String>()
+    private val resolvedAudioCache = ConcurrentHashMap<String, String>()
 
     private var audioPlayerManager: SpotAudioPlayerManager? = applicationContext?.let { ctx ->
         SpotAudioPlayerManager(
@@ -580,36 +602,36 @@ class SpotViewModel(
                 skipNext(autoAdvance = true)
             },
             onPlayerErrorOccurred = { errorMsg ->
+                val activeTrack = _playerState.value.currentTrack
+                if (activeTrack == null || !_playerState.value.isPlaying) {
+                    pendingFallbackUrls = emptyList()
+                    return@SpotAudioPlayerManager
+                }
                 val nextFallback = pendingFallbackUrls.firstOrNull()
                 if (nextFallback != null) {
                     pendingFallbackUrls = pendingFallbackUrls.drop(1)
-                    val track = _playerState.value.currentTrack
-                    if (track != null) {
-                        resolvedAudioCache[track.id] = nextFallback
-                        _playerState.update { state ->
-                            if (state.currentTrack?.id == track.id) {
-                                state.copy(
-                                    currentTrack = state.currentTrack.copy(audioUrl = nextFallback),
-                                    isPlaying = true,
-                                )
-                            } else {
-                                state
-                            }
+                    resolvedAudioCache[activeTrack.id] = nextFallback
+                    _playerState.update { state ->
+                        if (state.currentTrack?.id == activeTrack.id) {
+                            state.copy(
+                                currentTrack = state.currentTrack.copy(audioUrl = nextFallback),
+                                isPlaying = true,
+                            )
+                        } else {
+                            state
                         }
                     }
                     audioPlayerManager?.playUrl(
                         audioUrl = nextFallback,
-                        title = track?.title.orEmpty(),
-                        artist = track?.artist.orEmpty(),
-                        albumName = track?.albumName,
-                        artworkUrl = track?.imageUrl,
+                        title = activeTrack.title,
+                        artist = activeTrack.artist,
+                        albumName = activeTrack.albumName,
+                        artworkUrl = activeTrack.imageUrl,
                     )
                 } else {
-                    _playerState.value.currentTrack?.let { failed ->
-                        resolvedAudioCache.remove(failed.id)
-                        pipedAudioResolverRepository.invalidateCache(failed.title, failed.artist)
-                        soundCloudAudioResolver.invalidateCache(failed.title, failed.artist)
-                    }
+                    resolvedAudioCache.remove(activeTrack.id)
+                    pipedAudioResolverRepository.invalidateCache(activeTrack.title, activeTrack.artist)
+                    soundCloudAudioResolver.invalidateCache(activeTrack.title, activeTrack.artist)
                     _playerState.update { state ->
                         state.copy(
                             currentTrack = state.currentTrack?.copy(audioUrl = null),
@@ -619,8 +641,12 @@ class SpotViewModel(
                     _snackbarMessages.tryEmit(errorMsg)
                 }
             },
+            onPlayerVolumeChanged = { newVol ->
+                _playerState.update { it.copy(volume = newVol.coerceIn(0f, 1f)) }
+            },
             onSkipNextRequested = { skipNext() },
             onSkipPreviousRequested = { skipPrevious() },
+            onTaskRemovedRequested = { stopPlayback() },
         )
     }
 
@@ -691,6 +717,11 @@ class SpotViewModel(
                     .map { it.trim() }
                     .filter { it.startsWith("https://") || it.startsWith("http://") }
                     .distinct()
+            }
+
+            val latestState = _playerState.value
+            if (latestState.currentTrack?.id != track.id || !latestState.isPlaying) {
+                return@launch
             }
 
             if (candidates.isNotEmpty()) {
@@ -816,7 +847,7 @@ class SpotViewModel(
 
     fun seekTo(progress: Float) {
         val duration = audioPlayerManager?.getDurationMs()?.takeIf { it > 0L }
-            ?: _playerState.value.currentTrack?.durationMs
+            ?: _playerState.value.currentTrack?.durationMs?.takeIf { it > 0L }
             ?: return
         val newPosition = (progress.coerceIn(0f, 1f) * duration).toLong()
         _playerState.update { it.copy(currentPositionMs = newPosition) }
@@ -830,9 +861,7 @@ class SpotViewModel(
     }
 
     fun stopPlayback() {
-        resolveAudioJob?.cancel()
-        audioPlayerManager?.stop()
-        stopPlaybackTicker()
+        stopAudioEngine()
         _playerState.update { it.copy(isPlaying = false, currentTrack = null, currentPositionMs = 0L) }
     }
 
@@ -932,36 +961,52 @@ class SpotViewModel(
         return targetTrack
     }
 
+    private fun stopAudioEngine() {
+        resolveAudioJob?.cancel()
+        pendingFallbackUrls = emptyList()
+        audioPlayerManager?.stop()
+        stopPlaybackTicker()
+    }
+
     private fun syncPlayerWithPlaylistTracks(playlistId: String, tracks: List<Track>) {
+        val currentState = _playerState.value
+        if (currentState.currentPlaylist?.id != playlistId) return
+        val existingCurrent = currentState.currentTrack
+        val updatedCurrent = existingCurrent?.let { current ->
+            tracks.find { it.id == current.id }?.let { synced ->
+                synced.copy(
+                    audioUrl = synced.audioUrl ?: current.audioUrl,
+                    durationMs = if (current.audioUrl != null && current.durationMs > 0L) {
+                        current.durationMs
+                    } else {
+                        synced.durationMs
+                    },
+                )
+            }
+        }
+        if (existingCurrent != null && updatedCurrent == null) {
+            stopAudioEngine()
+        }
         _playerState.update { state ->
             if (state.currentPlaylist?.id != playlistId) return@update state
-            val existingCurrent = state.currentTrack
-            val updatedCurrent = existingCurrent?.let { current ->
-                tracks.find { it.id == current.id }?.let { synced ->
-                    synced.copy(
-                        audioUrl = synced.audioUrl ?: current.audioUrl,
-                        durationMs = if (current.audioUrl != null && current.durationMs > 0L) {
-                            current.durationMs
-                        } else {
-                            synced.durationMs
-                        },
-                    )
-                }
-            }
             if (existingCurrent != null && updatedCurrent == null) {
                 if (tracks.isEmpty()) {
-                    stopPlaybackTicker()
-                    GlobalPlayerState(volume = state.volume)
+                    GlobalPlayerState(
+                        volume = state.volume,
+                        isShuffle = state.isShuffle,
+                        repeatMode = state.repeatMode,
+                    )
                 } else {
                     state.copy(
-                        currentTrack = tracks.first(),
+                        currentTrack = null,
                         currentPositionMs = 0L,
+                        isPlaying = false,
                         playlist = tracks,
                     )
                 }
             } else {
                 state.copy(
-                    currentTrack = updatedCurrent ?: existingCurrent,
+                    currentTrack = updatedCurrent ?: state.currentTrack,
                     playlist = tracks,
                 )
             }
@@ -969,38 +1014,48 @@ class SpotViewModel(
     }
 
     private fun syncPlayerWithFavoritesTracks(favorites: List<Track>) {
-        _playerState.update { state ->
-            val currentPlaylist = state.currentPlaylist
-            if (currentPlaylist == null || !currentPlaylist.isFavoritesPlaylist) return@update state
-            val updatedPlaylist = currentPlaylist.copy(trackCount = favorites.size)
-            val existingCurrent = state.currentTrack
-            val updatedCurrent = existingCurrent?.let { current ->
-                favorites.find { it.id == current.id || it.favoriteDedupKey() == current.favoriteDedupKey() }?.let { synced ->
-                    synced.copy(
-                        audioUrl = synced.audioUrl ?: current.audioUrl,
-                        durationMs = if (current.audioUrl != null && current.durationMs > 0L) {
-                            current.durationMs
-                        } else {
-                            synced.durationMs
-                        },
-                    )
-                }
+        val currentState = _playerState.value
+        val currentPlaylist = currentState.currentPlaylist
+        if (currentPlaylist == null || !currentPlaylist.isFavoritesPlaylist) return
+        val existingCurrent = currentState.currentTrack
+        val updatedCurrent = existingCurrent?.let { current ->
+            favorites.find { it.id == current.id || it.favoriteDedupKey() == current.favoriteDedupKey() }?.let { synced ->
+                synced.copy(
+                    audioUrl = synced.audioUrl ?: current.audioUrl,
+                    durationMs = if (current.audioUrl != null && current.durationMs > 0L) {
+                        current.durationMs
+                    } else {
+                        synced.durationMs
+                    },
+                )
             }
+        }
+        if (existingCurrent != null && updatedCurrent == null) {
+            stopAudioEngine()
+        }
+        _playerState.update { state ->
+            val activePlaylist = state.currentPlaylist
+            if (activePlaylist == null || !activePlaylist.isFavoritesPlaylist) return@update state
+            val updatedPlaylist = activePlaylist.copy(trackCount = favorites.size)
             if (existingCurrent != null && updatedCurrent == null) {
                 if (favorites.isEmpty()) {
-                    stopPlaybackTicker()
-                    GlobalPlayerState(volume = state.volume)
+                    GlobalPlayerState(
+                        volume = state.volume,
+                        isShuffle = state.isShuffle,
+                        repeatMode = state.repeatMode,
+                    )
                 } else {
                     state.copy(
-                        currentTrack = favorites.first(),
+                        currentTrack = null,
                         currentPositionMs = 0L,
+                        isPlaying = false,
                         currentPlaylist = updatedPlaylist,
                         playlist = favorites,
                     )
                 }
             } else {
                 state.copy(
-                    currentTrack = updatedCurrent ?: existingCurrent,
+                    currentTrack = updatedCurrent ?: state.currentTrack,
                     currentPlaylist = updatedPlaylist,
                     playlist = favorites,
                 )
@@ -1014,17 +1069,25 @@ class SpotViewModel(
         remainingTracks: List<Track>,
     ) {
         val state = _playerState.value
-        if (state.currentPlaylist?.id != playlistId) return
-        if (state.currentTrack?.id == removedTrackId) {
-            if (remainingTracks.isEmpty()) {
-                stopPlaybackTicker()
-                _playerState.value = GlobalPlayerState(volume = state.volume)
-            } else {
-                _playerState.update {
-                    it.copy(
-                        currentTrack = remainingTracks.first(),
+        val isMatchingTrack = state.currentTrack?.id == removedTrackId
+        val isSamePlaylist = state.currentPlaylist?.id == playlistId
+        if (!isSamePlaylist && !isMatchingTrack) return
+
+        if (isMatchingTrack) {
+            stopAudioEngine()
+            _playerState.update { current ->
+                if (isSamePlaylist && remainingTracks.isNotEmpty()) {
+                    current.copy(
+                        currentTrack = null,
                         currentPositionMs = 0L,
+                        isPlaying = false,
                         playlist = remainingTracks,
+                    )
+                } else {
+                    GlobalPlayerState(
+                        volume = current.volume,
+                        isShuffle = current.isShuffle,
+                        repeatMode = current.repeatMode,
                     )
                 }
             }
@@ -1080,9 +1143,8 @@ class SpotViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        resolveAudioJob?.cancel()
+        stopAudioEngine()
         audioPlayerManager?.release()
         audioPlayerManager = null
-        stopPlaybackTicker()
     }
 }

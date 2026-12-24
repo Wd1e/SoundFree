@@ -1,7 +1,24 @@
 package com.ktotogdeto.spot.ui.home
 
 import android.content.res.Configuration
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,6 +52,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
@@ -43,19 +62,17 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
@@ -76,10 +93,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +120,7 @@ import com.ktotogdeto.spot.model.UiState
 import com.ktotogdeto.spot.model.isFavoritesPlaylist
 import com.ktotogdeto.spot.model.previewSamplePlaylists
 import com.ktotogdeto.spot.model.previewSampleTracks
+import com.ktotogdeto.spot.ui.components.AnimatedEqualizerBars
 import com.ktotogdeto.spot.ui.search.SearchTracksPane
 import com.ktotogdeto.spot.ui.theme.SpotTheme
 
@@ -131,6 +152,7 @@ fun HomeScreen(
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
     onPlayerClick: () -> Unit,
+    onUpdateProfile: (String, Uri?) -> Unit = { _, _ -> },
     onLogoutClick: () -> Unit,
 ) {
     val defaultUserName = stringResource(R.string.default_user_name)
@@ -170,60 +192,35 @@ fun HomeScreen(
             },
             bottomBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    playerState.currentTrack?.let { currentTrack ->
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            MinimalMiniPlayerBar(
-                                track = currentTrack,
-                                progress = playerState.currentProgress,
-                                isPlaying = playerState.isPlaying,
-                                onPlayPauseClick = onPlayPauseToggle,
-                                onSkipPreviousClick = onSkipPrevious,
-                                onSkipNextClick = onSkipNext,
-                                onPlayerClick = onPlayerClick,
-                                applyNavigationBarsPadding = useNavigationRail,
-                                modifier = Modifier.widthIn(max = 760.dp),
-                            )
+                    AnimatedVisibility(
+                        visible = playerState.currentTrack != null,
+                        enter = slideInVertically { it } + fadeIn(),
+                        exit = slideOutVertically { it } + fadeOut(),
+                    ) {
+                        playerState.currentTrack?.let { currentTrack ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                MinimalMiniPlayerBar(
+                                    track = currentTrack,
+                                    progress = playerState.currentProgress,
+                                    isPlaying = playerState.isPlaying,
+                                    onPlayPauseClick = onPlayPauseToggle,
+                                    onSkipPreviousClick = onSkipPrevious,
+                                    onSkipNextClick = onSkipNext,
+                                    onPlayerClick = onPlayerClick,
+                                    modifier = Modifier.widthIn(max = 760.dp),
+                                )
+                            }
                         }
                     }
 
                     if (!useNavigationRail) {
-                        NavigationBar {
-                            NavigationBarItem(
-                                selected = activeTab == HomeTab.LIBRARY,
-                                onClick = { onTabSelected(HomeTab.LIBRARY) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (activeTab == HomeTab.LIBRARY) {
-                                            Icons.Filled.LibraryMusic
-                                        } else {
-                                            Icons.Outlined.LibraryMusic
-                                        },
-                                        contentDescription = stringResource(R.string.tab_library),
-                                    )
-                                },
-                                label = { Text(text = stringResource(R.string.tab_library)) },
-                                modifier = Modifier.testTag("nav_tab_library"),
-                            )
-                            NavigationBarItem(
-                                selected = activeTab == HomeTab.SEARCH,
-                                onClick = { onTabSelected(HomeTab.SEARCH) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (activeTab == HomeTab.SEARCH) {
-                                            Icons.Filled.Search
-                                        } else {
-                                            Icons.Outlined.Search
-                                        },
-                                        contentDescription = stringResource(R.string.tab_search),
-                                    )
-                                },
-                                label = { Text(text = stringResource(R.string.tab_search)) },
-                                modifier = Modifier.testTag("nav_tab_search"),
-                            )
-                        }
+                        SpotCompactBottomBar(
+                            activeTab = activeTab,
+                            onTabSelected = onTabSelected,
+                        )
                     }
                 }
             },
@@ -272,29 +269,39 @@ fun HomeScreen(
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    when (activeTab) {
-                        HomeTab.LIBRARY -> {
-                            LibraryPlaylistsContent(
-                                playlistsState = playlistsState,
-                                likedTracksState = likedTracksState,
-                                onPlaylistClick = onPlaylistClick,
-                                onCreatePlaylistClick = { isCreatePlaylistDialogVisible = true },
-                                onGoToSearchClick = { onTabSelected(HomeTab.SEARCH) },
-                                onLogoutClick = onLogoutClick,
-                            )
-                        }
-                        HomeTab.SEARCH -> {
-                            SearchTracksPane(
-                                query = searchQuery,
-                                searchState = searchState,
-                                playlists = playlists,
-                                sourceTrackIdsByPlaylist = sourceTrackIdsByPlaylist,
-                                onRefreshPlaylistSourceIds = onRefreshPlaylistSourceIds,
-                                onQueryChange = onSearchQueryChange,
-                                onSearchSubmit = onSearchSubmit,
-                                onAddTrackToPlaylist = onAddTrackToPlaylist,
-                                onAddTrackToNewPlaylist = onAddTrackToNewPlaylist,
-                            )
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = {
+                            (fadeIn(tween(220)) + scaleIn(initialScale = 0.985f, animationSpec = tween(220)))
+                                .togetherWith(fadeOut(tween(160)))
+                        },
+                        label = "HomeTabTransition",
+                    ) { tab ->
+                        when (tab) {
+                            HomeTab.LIBRARY -> {
+                                LibraryPlaylistsContent(
+                                    playlistsState = playlistsState,
+                                    likedTracksState = likedTracksState,
+                                    onPlaylistClick = onPlaylistClick,
+                                    onCreatePlaylistClick = { isCreatePlaylistDialogVisible = true },
+                                    onGoToSearchClick = { onTabSelected(HomeTab.SEARCH) },
+                                    onLogoutClick = onLogoutClick,
+                                )
+                            }
+
+                            HomeTab.SEARCH -> {
+                                SearchTracksPane(
+                                    query = searchQuery,
+                                    searchState = searchState,
+                                    playlists = playlists,
+                                    sourceTrackIdsByPlaylist = sourceTrackIdsByPlaylist,
+                                    onRefreshPlaylistSourceIds = onRefreshPlaylistSourceIds,
+                                    onQueryChange = onSearchQueryChange,
+                                    onSearchSubmit = onSearchSubmit,
+                                    onAddTrackToPlaylist = onAddTrackToPlaylist,
+                                    onAddTrackToNewPlaylist = onAddTrackToNewPlaylist,
+                                )
+                            }
                         }
                     }
                 }
@@ -305,10 +312,12 @@ fun HomeScreen(
     if (isProfileSheetVisible) {
         ProfileSheet(
             userName = displayName,
-            email = user.email,
             avatarUrl = user.avatarUrl,
-            playlistsCount = playlists.size,
             onDismiss = { isProfileSheetVisible = false },
+            onSaveProfile = { newName, newAvatarUri ->
+                isProfileSheetVisible = false
+                onUpdateProfile(newName, newAvatarUri)
+            },
             onLogoutClick = {
                 isProfileSheetVisible = false
                 onLogoutClick()
@@ -328,6 +337,104 @@ fun HomeScreen(
 }
 
 @Composable
+fun SpotCompactBottomBar(
+    activeTab: HomeTab,
+    onTabSelected: (HomeTab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(54.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SpotCompactNavItem(
+                    selected = activeTab == HomeTab.LIBRARY,
+                    icon = if (activeTab == HomeTab.LIBRARY) Icons.Filled.LibraryMusic else Icons.Outlined.LibraryMusic,
+                    label = stringResource(R.string.tab_library),
+                    onClick = { onTabSelected(HomeTab.LIBRARY) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("nav_tab_library"),
+                )
+                SpotCompactNavItem(
+                    selected = activeTab == HomeTab.SEARCH,
+                    icon = if (activeTab == HomeTab.SEARCH) Icons.Filled.Search else Icons.Outlined.Search,
+                    label = stringResource(R.string.tab_search),
+                    onClick = { onTabSelected(HomeTab.SEARCH) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("nav_tab_search"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotCompactNavItem(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pillColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = tween(200),
+        label = "NavPillColor",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(200),
+        label = "NavContentColor",
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxHeight()
+            .clickable(role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(pillColor)
+                .padding(horizontal = 16.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 fun MinimalMiniPlayerBar(
     track: Track,
     progress: Float,
@@ -336,7 +443,6 @@ fun MinimalMiniPlayerBar(
     onSkipPreviousClick: () -> Unit,
     onSkipNextClick: () -> Unit,
     onPlayerClick: () -> Unit = {},
-    applyNavigationBarsPadding: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -387,26 +493,66 @@ fun MinimalMiniPlayerBar(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
+                    if (isPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.42f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AnimatedEqualizerBars(
+                                isPlaying = true,
+                                barColor = Color.White,
+                                maxHeight = 14.dp,
+                                barWidth = 2.5.dp,
+                                spacing = 2.dp,
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = track.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                AnimatedContent(
+                    targetState = track,
+                    contentKey = { it.id },
+                    transitionSpec = {
+                        fadeIn(tween(200)).togetherWith(fadeOut(tween(150)))
+                    },
+                    label = "MiniPlayerTrackInfo",
+                    modifier = Modifier.weight(1f),
+                ) { animatedTrack ->
+                    Column {
+                        Text(
+                            text = animatedTrack.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                repeatDelayMillis = 1800,
+                                initialDelayMillis = 800,
+                                spacing = MarqueeSpacing(28.dp),
+                                velocity = 36.dp,
+                            ),
+                        )
+                        Text(
+                            text = animatedTrack.artist,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Clip,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.basicMarquee(
+                                iterations = Int.MAX_VALUE,
+                                repeatDelayMillis = 1800,
+                                initialDelayMillis = 800,
+                                spacing = MarqueeSpacing(28.dp),
+                                velocity = 36.dp,
+                            ),
+                        )
+                    }
                 }
 
                 IconButton(
@@ -942,13 +1088,25 @@ private fun PlaylistCoverTile(
 @Composable
 fun ProfileSheet(
     userName: String,
-    email: String?,
     avatarUrl: String?,
-    playlistsCount: Int,
     onDismiss: () -> Unit,
+    onSaveProfile: (String, Uri?) -> Unit,
     onLogoutClick: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var draftName by remember(userName) { mutableStateOf(userName) }
+    var pickedAvatarUri by remember { mutableStateOf<Uri?>(null) }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            pickedAvatarUri = uri
+        }
+    }
+
+    val displayedAvatarModel: Any? = pickedAvatarUri ?: avatarUrl?.takeIf { it.isNotBlank() }
+    val hasChanges = (draftName.trim().isNotEmpty() && draftName.trim() != userName) || pickedAvatarUri != null
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -961,100 +1119,104 @@ fun ProfileSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth(),
+            Text(
+                text = stringResource(R.string.profile_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.Start),
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Box(
+                modifier = Modifier
+                    .size(88.dp)
+                    .clickable {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                    }
+                    .testTag("profile_avatar_picker"),
+                contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
+                        .size(84.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Person,
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.profile_change_avatar),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(38.dp),
                     )
-                    if (!avatarUrl.isNullOrBlank()) {
+                    if (displayedAvatarModel != null) {
                         AsyncImage(
-                            model = avatarUrl,
-                            contentDescription = userName,
+                            model = displayedAvatarModel,
+                            contentDescription = draftName,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(14.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = userName,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (!email.isNullOrBlank()) {
-                        Text(
-                            text = email,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = Icons.Default.CloudDone,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        imageVector = Icons.Default.PhotoCamera,
+                        contentDescription = stringResource(R.string.profile_change_avatar),
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(14.dp),
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = stringResource(R.string.profile_subtitle),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = stringResource(R.string.profile_sync_description),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            Text(
-                text = stringResource(R.string.profile_playlists_count, playlistsCount),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            OutlinedTextField(
+                value = draftName,
+                onValueChange = { if (it.length <= 50) draftName = it },
+                label = { Text(stringResource(R.string.profile_name_label)) },
+                placeholder = { Text(stringResource(R.string.profile_name_hint)) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_name_input"),
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            OutlinedButton(
+            Button(
+                onClick = { onSaveProfile(draftName.trim(), pickedAvatarUri) },
+                enabled = hasChanges && draftName.trim().isNotEmpty(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("profile_save_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.save),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            TextButton(
                 onClick = onLogoutClick,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
@@ -1068,7 +1230,7 @@ fun ProfileSheet(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.profile_logout),
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         }
